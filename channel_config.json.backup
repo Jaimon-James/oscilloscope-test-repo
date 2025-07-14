@@ -2,7 +2,7 @@
     "channels": {
         "channel_0": {
             "source_type": "File",
-            "com_port": null,
+            "com_port": "",
             "file_path": "/Users/afnaantk/Downloads/sine_wave.bin",
             "sampling_rate": 9000,
             "bit_depth": "8-bit",
@@ -11,7 +11,7 @@
         },
         "channel_1": {
             "source_type": "unassigned",
-            "com_port": null,
+            "com_port": "",
             "file_path": "",
             "sampling_rate": 9000,
             "bit_depth": "8-bit",
@@ -20,7 +20,7 @@
         },
         "channel_2": {
             "source_type": "unassigned",
-            "com_port": null,
+            "com_port": "",
             "file_path": "",
             "sampling_rate": 9000,
             "bit_depth": "8-bit",
@@ -29,7 +29,7 @@
         },
         "channel_3": {
             "source_type": "unassigned",
-            "com_port": null,
+            "com_port": "",
             "file_path": "",
             "sampling_rate": 9000,
             "bit_depth": "8-bit",

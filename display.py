@@ -1311,22 +1311,18 @@ class ResponsiveOscilloscopeDisplay(QWidget):
             'y': [0.0, 1.0, -1.0, 2.0]  # Y position offset for each channel (in divisions)
         }
         
-        # Cursor system - X and Y cursors for each channel
+        # Cursor system - Individual channel cursors
         self.cursors = {
-            'x': [0.0, 0.0, 0.0, 0.0],  # X cursor positions (in time divisions)
-            'y': [0.0, 0.0, 0.0, 0.0]   # Y cursor positions (in voltage divisions)
+            'x': [0.0, 0.0, 0.0, 0.0],  # X cursors for each channel (time divisions)
+            'y': [0.0, 0.0, 0.0, 0.0]   # Y cursors for each channel (voltage divisions)
         }
-        
-        # Cursor visibility
         self.cursor_visible = {
             'x': [False, False, False, False],  # X cursor visibility for each channel
             'y': [False, False, False, False]   # Y cursor visibility for each channel
         }
-        
-        # Cursor measurement values
         self.cursor_measurements = {
-            'x': [0.0, 0.0, 0.0, 0.0],  # Time measurements at X cursors
-            'y': [0.0, 0.0, 0.0, 0.0]   # Voltage measurements at Y cursors
+            'x': [0.0, 0.0, 0.0, 0.0],  # X cursor measurements for each channel
+            'y': [0.0, 0.0, 0.0, 0.0]   # Y cursor measurements for each channel
         }
         
         # Saved cursor configurations
@@ -1397,9 +1393,9 @@ class ResponsiveOscilloscopeDisplay(QWidget):
         
         # Professional interaction state
         self.mouse_interaction = {
+            'dragging_cursor': False,
+            'active_cursor': None,  # ('channel_idx', 'x' or 'y')
             'hover_pos': None,
-            'hover_data': None,
-            'dragging': False,
             'zoom_factor': {'horizontal': 1.0, 'vertical': 1.0},
             'pan_offset': {'x': 0, 'y': 0}
         }
@@ -1613,7 +1609,7 @@ class ResponsiveOscilloscopeDisplay(QWidget):
         # Generate dense time array for smooth curves
         num_points = 500
         time_span = 0.01  # 10ms of data
-        time_array = np.linspace(-time_span/2, time_span/2, num_points)
+        time_array = np.linspace(time_span, num_points)
         
         # Generate different waveform types for each channel
         if channel_idx == 0:
@@ -2047,7 +2043,7 @@ class ResponsiveOscilloscopeDisplay(QWidget):
                 # Create dense time array for smooth curves (500 points for smooth rendering)
                 num_points = 500
                 time_span = 0.01  # 10ms of data
-                time_array = np.linspace(-time_span/2, time_span/2, num_points)
+                time_array = np.linspace(time_span, num_points)
                 
                 # Generate different waveform types for each channel
                 if channel_idx == 0:
@@ -3214,7 +3210,7 @@ class ResponsiveOscilloscopeDisplay(QWidget):
         painter.restore()
     
     def drawCursors(self, painter):
-        """Draw channel cursors (X and Y cursors for each channel)"""
+        """Draw individual channel cursors (X and Y cursors for each channel)"""
         center_x = self.width() // 2
         center_y = self.height() // 2
         time_div_pixels = self.width() // self.horizontal_divisions
@@ -3227,39 +3223,61 @@ class ResponsiveOscilloscopeDisplay(QWidget):
                 
             channel_color = resource_pool.channel_colors[ch]
             
-            # Draw X cursor (vertical line) - time measurement
+            # Draw X cursor (vertical line) - time measurement for this channel
             if self.cursor_visible['x'][ch]:
                 cursor_x = center_x + self.cursors['x'][ch] * time_div_pixels
                 if 0 <= cursor_x <= self.width():
-                    # Cursor line
-                    painter.setPen(QPen(channel_color, 2, Qt.DashLine))
+                    # Enhanced cursor line with channel color
+                    cursor_pen = QPen(channel_color, 2, Qt.DashLine)
+                    cursor_pen.setColor(channel_color)
+                    painter.setPen(cursor_pen)
                     painter.drawLine(int(cursor_x), 0, int(cursor_x), self.height())
                     
-                    # Cursor label
+                    # Enhanced cursor label with channel color
                     painter.setPen(QPen(channel_color, 1))
-                    font = QFont(FONTS['medium'], dpi_manager.scale_font_size(8))
+                    font = QFont(FONTS['medium'], dpi_manager.scale_font_size(9))
                     painter.setFont(font)
                     time_value = self.cursors['x'][ch] * self.time_div
-                    painter.drawText(int(cursor_x) + dpi_manager.scale_size(5), 
-                                   dpi_manager.scale_size(15 + ch * 15), 
-                                   f"C{ch+1}X: {time_value:.2f}ms")
+                    
+                    # Position label to avoid overlap
+                    label_x = int(cursor_x) + dpi_manager.scale_size(5)
+                    label_y = dpi_manager.scale_size(15 + ch * 20)  # Increased spacing
+                    
+                    # Draw background for better visibility
+                    text_rect = painter.fontMetrics().boundingRect(f"CH{ch+1}X: {time_value:.2f}ms")
+                    painter.fillRect(label_x - 2, label_y - text_rect.height() - 2,
+                                   text_rect.width() + 4, text_rect.height() + 4,
+                                   QBrush(QColor(0, 0, 0, 150)))
+                    
+                    painter.drawText(label_x, label_y, f"CH{ch+1}X: {time_value:.2f}ms")
             
-            # Draw Y cursor (horizontal line) - voltage measurement
+            # Draw Y cursor (horizontal line) - voltage measurement for this channel
             if self.cursor_visible['y'][ch]:
                 cursor_y = center_y - self.cursors['y'][ch] * voltage_div_pixels
                 if 0 <= cursor_y <= self.height():
-                    # Cursor line
-                    painter.setPen(QPen(channel_color, 2, Qt.DashLine))
+                    # Enhanced cursor line with channel color
+                    cursor_pen = QPen(channel_color, 2, Qt.DashLine)
+                    cursor_pen.setColor(channel_color)
+                    painter.setPen(cursor_pen)
                     painter.drawLine(0, int(cursor_y), self.width(), int(cursor_y))
                     
-                    # Cursor label
+                    # Enhanced cursor label with channel color
                     painter.setPen(QPen(channel_color, 1))
-                    font = QFont(FONTS['medium'], dpi_manager.scale_font_size(8))
+                    font = QFont(FONTS['medium'], dpi_manager.scale_font_size(9))
                     painter.setFont(font)
                     voltage_value = self.cursors['y'][ch] * self.voltage_div[ch]
-                    painter.drawText(self.width() - dpi_manager.scale_size(80), 
-                                   int(cursor_y) - dpi_manager.scale_size(5), 
-                                   f"C{ch+1}Y: {voltage_value:.2f}V")
+                    
+                    # Position label to avoid overlap
+                    label_x = self.width() - dpi_manager.scale_size(90)
+                    label_y = int(cursor_y) - dpi_manager.scale_size(5)
+                    
+                    # Draw background for better visibility
+                    text_rect = painter.fontMetrics().boundingRect(f"CH{ch+1}Y: {voltage_value:.2f}V")
+                    painter.fillRect(label_x - 2, label_y - text_rect.height() - 2,
+                                   text_rect.width() + 4, text_rect.height() + 4,
+                                   QBrush(QColor(0, 0, 0, 150)))
+                    
+                    painter.drawText(label_x, label_y, f"CH{ch+1}Y: {voltage_value:.2f}V")
     
     def drawFFTGraph(self, painter, rect):
         """Draw FFT frequency domain graph within specified rectangle"""
@@ -4128,7 +4146,7 @@ class ResponsiveOscilloscopeDisplay(QWidget):
                     return
                 
                 # Start cursor dragging or pan operation
-                self.mouse_interaction['dragging'] = True
+                self.mouse_interaction['dragging_cursor'] = True
                 self.mouse_interaction['drag_start'] = (event.x(), event.y())
                 
                 # Update cursor positions if near cursors
@@ -4148,7 +4166,7 @@ class ResponsiveOscilloscopeDisplay(QWidget):
             self.mouse_interaction['hover_pos'] = (event.x(), event.y())
             
             # Handle dragging operations
-            if self.mouse_interaction['dragging']:
+            if self.mouse_interaction['dragging_cursor']:
                 if hasattr(self.mouse_interaction, 'drag_start'):
                     start_x, start_y = self.mouse_interaction['drag_start']
                     delta_x = event.x() - start_x
@@ -4171,7 +4189,7 @@ class ResponsiveOscilloscopeDisplay(QWidget):
         """Handle mouse release"""
         try:
             if event.button() == Qt.LeftButton:
-                self.mouse_interaction['dragging'] = False
+                self.mouse_interaction['dragging_cursor'] = False
                 if hasattr(self.mouse_interaction, 'drag_start'):
                     delattr(self.mouse_interaction, 'drag_start')
                     
@@ -4328,29 +4346,58 @@ class ResponsiveOscilloscopeDisplay(QWidget):
         return False
     
     def updateCursorFromMouse(self, pos):
-        """Update cursor positions from mouse click"""
-        # Normalize mouse position to 0-1 range
-        norm_x = pos.x() / self.width()
-        norm_y = pos.y() / self.height()
+        """Update cursor positions from mouse click - Enhanced for individual channel cursors"""
+        # Check if any cursors are visible and find the closest one
+        closest_cursor = None
+        min_distance = float('inf')
         
-        # Determine which cursor to update (closest one)
-        cursor1_x = self.professional_cursors['cursor1']['x']
-        cursor1_y = self.professional_cursors['cursor1']['y']
-        cursor2_x = self.professional_cursors['cursor2']['x']
-        cursor2_y = self.professional_cursors['cursor2']['y']
+        # Check each channel's cursors
+        for ch in range(4):
+            if not self.channel_enabled[ch]:
+                continue
+                
+            # Check X cursor for this channel
+            if self.cursor_visible['x'][ch]:
+                cursor_x = self.width() // 2 + self.cursors['x'][ch] * (self.width() // self.horizontal_divisions)
+                distance = abs(pos.x() - cursor_x)
+                if distance < min_distance and distance < 20:  # 20 pixel snap distance
+                    min_distance = distance
+                    closest_cursor = (ch, 'x')
+            
+            # Check Y cursor for this channel
+            if self.cursor_visible['y'][ch]:
+                cursor_y = self.height() // 2 - self.cursors['y'][ch] * (self.height() // self.vertical_divisions)
+                distance = abs(pos.y() - cursor_y)
+                if distance < min_distance and distance < 20:  # 20 pixel snap distance
+                    min_distance = distance
+                    closest_cursor = (ch, 'y')
         
-        dist1 = ((norm_x - cursor1_x) ** 2 + (norm_y - cursor1_y) ** 2) ** 0.5
-        dist2 = ((norm_x - cursor2_x) ** 2 + (norm_y - cursor2_y) ** 2) ** 0.5
-        
-        if dist1 < dist2:
-            self.professional_cursors['cursor1']['x'] = norm_x
-            self.professional_cursors['cursor1']['y'] = norm_y
+        if closest_cursor:
+            channel_idx, cursor_type = closest_cursor
+            
+            # Convert mouse position to cursor position
+            if cursor_type == 'x':
+                # X cursor (vertical line) - convert to time divisions
+                center_x = self.width() // 2
+                time_div_pixels = self.width() // self.horizontal_divisions
+                x_position = (pos.x() - center_x) / time_div_pixels
+                self.setCursorX(channel_idx, x_position)
+                print(f"Mouse moved CH{channel_idx+1} X cursor to {x_position:.2f} divisions")
+                
+            elif cursor_type == 'y':
+                # Y cursor (horizontal line) - convert to voltage divisions
+                center_y = self.height() // 2
+                voltage_div_pixels = self.height() // self.vertical_divisions
+                y_position = (center_y - pos.y()) / voltage_div_pixels
+                self.setCursorY(channel_idx, y_position)
+                print(f"Mouse moved CH{channel_idx+1} Y cursor to {y_position:.2f} divisions")
+            
+            # Update measurements
+            self.updateCursorMeasurements()
         else:
-            self.professional_cursors['cursor2']['x'] = norm_x
-            self.professional_cursors['cursor2']['y'] = norm_y
-        
-        # Update measurements
-        self.updateCursorMeasurements()
+            # No cursor nearby, check if we should create a new cursor
+            # This could be used for adding new cursors or other interactions
+            pass
     
     def updateCursorMeasurements(self):
         """Update cursor measurement calculations"""

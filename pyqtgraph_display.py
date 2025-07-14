@@ -36,7 +36,7 @@ class TriangleControlPanel(QWidget):
     
     # Signals for control changes
     channelToggled = pyqtSignal(int, bool)  # channel, enabled
-    cursorToggled = pyqtSignal(str, bool)   # cursor_type, enabled
+    cursorToggled = pyqtSignal(int, str, bool)   # channel, cursor_type, enabled
     scrollingToggled = pyqtSignal(bool)     # auto_scrolling_enabled
     
     def __init__(self, parent=None):
@@ -47,7 +47,7 @@ class TriangleControlPanel(QWidget):
         # Panel dimensions - SIGNIFICANTLY INCREASED for maximum usability
         self.triangle_size = 30
         self.panel_width = 320  # Increased from 280px (60% larger than original)
-        self.panel_height = 300  # Increased from 220px (100% larger than original)
+        self.panel_height = 600  # Increased height to accommodate all channel cursors
         
         # Setup widget properties
         self.setFixedSize(self.triangle_size, self.triangle_size)
@@ -55,10 +55,19 @@ class TriangleControlPanel(QWidget):
         
         # Control states
         self.channel_states = [True, True, True, True]  # CH1-CH4
+        
+        # Individual channel cursor states - X and Y cursors for each channel
         self.cursor_states = {
-            'X1': False, 'X2': False, 
-            'Y1': False, 'Y2': False, 
-            'FFT X': False, 'FFT Y': False
+            # Channel 1 cursors
+            'CH1_X': False, 'CH1_Y': False,
+            # Channel 2 cursors  
+            'CH2_X': False, 'CH2_Y': False,
+            # Channel 3 cursors
+            'CH3_X': False, 'CH3_Y': False,
+            # Channel 4 cursors
+            'CH4_X': False, 'CH4_Y': False,
+            # FFT cursors (global)
+            'FFT_X': False, 'FFT_Y': False
         }
         
         # Scrolling control state
@@ -85,6 +94,9 @@ class TriangleControlPanel(QWidget):
         self.expanded_panel.setFixedSize(self.panel_width, self.panel_height)
         self.expanded_panel.hide()
         
+        # Debug: Print panel dimensions
+        print(f"🔧 TRIANGLE PANEL: Creating expanded panel with size {self.panel_width}x{self.panel_height}")
+        
         # Panel styling - NO BORDERS AT ALL
         self.expanded_panel.setStyleSheet("""
             QFrame {
@@ -96,16 +108,15 @@ class TriangleControlPanel(QWidget):
         
         layout = QVBoxLayout(self.expanded_panel)
         layout.setContentsMargins(25, 25, 25, 25)  # Maximum margins for generous spacing
-        layout.setSpacing(25)  # Dramatically increased spacing between sections
+        layout.setSpacing(20)  # Increased spacing between sections
         
         # Channel visibility section
         channel_frame = QFrame()
         channel_frame.setStyleSheet("QFrame { background: transparent; }")
         channel_layout = QGridLayout(channel_frame)
-        channel_layout.setSpacing(18)  # Dramatically increased spacing between controls
+        channel_layout.setSpacing(15)  # Increased spacing between controls
         channel_layout.setContentsMargins(0, 15, 0, 15)  # Much larger margins
-        channel_layout.setVerticalSpacing(20)  # Add extra vertical spacing between rows
-        
+        channel_layout.setVerticalSpacing(15)  # Add extra vertical spacing between rows
         
         # Channel toggles with colors
         self.channel_checkboxes = []
@@ -150,67 +161,79 @@ class TriangleControlPanel(QWidget):
         
         layout.addWidget(channel_frame)
         
-        # Cursor section - improved spacing without interior border
-        layout.addSpacing(15)  # Increased spacing between sections
-        
+        # --- Cursor Toggles Section (X1, Y1, X2, Y2, FFT X, FFT Y) ---
+        layout.addSpacing(10)  # Spacing between sections
         cursor_frame = QFrame()
-        cursor_frame.setStyleSheet("QFrame { background: transparent; }")  # Removed interior border
-        cursor_layout = QGridLayout(cursor_frame)
-        cursor_layout.setSpacing(18)  # Dramatically increased spacing
-        cursor_layout.setContentsMargins(0, 20, 0, 20)  # Much larger margins
-        cursor_layout.setVerticalSpacing(20)  # Add extra vertical spacing between rows
+        cursor_frame.setStyleSheet("QFrame { background: transparent; }")
+        cursor_layout = QVBoxLayout(cursor_frame)
+        cursor_layout.setSpacing(10)
+        cursor_layout.setContentsMargins(0, 15, 0, 15)
         
+        cursor_header = QLabel("Cursors")
+        cursor_header.setStyleSheet("""
+            QLabel {
+                color: rgba(240, 240, 240, 0.9);
+                font-size: 11px;
+                font-weight: bold;
+                background: transparent;
+                padding: 5px;
+            }
+        """)
+        cursor_header.setAlignment(Qt.AlignCenter)
+        cursor_layout.addWidget(cursor_header)
         
-        # Cursor toggles
         self.cursor_checkboxes = {}
-        cursor_types = ['X1', 'X2', 'Y1', 'Y2', 'FFT X', 'FFT Y']
-        
-        for i, cursor_type in enumerate(cursor_types):
-            checkbox = QCheckBox(cursor_type)
-            checkbox.setChecked(self.cursor_states[cursor_type])
-            checkbox.setStyleSheet("""
-                QCheckBox {
-                    color: rgba(240, 240, 240, 0.9);
-                    font-size: 12px;
-                    font-weight: bold;
-                    background: transparent;
-                    padding: 8px;
-                }
-                QCheckBox::indicator {
-                    width: 16px;
-                    height: 16px;
-                    border-radius: 3px;
-                    border: 2px solid rgba(240, 240, 240, 0.7);
-                }
-                QCheckBox::indicator:checked {
-                    background-color: white;
-                    border: 2px solid white;
-                }
-                QCheckBox::indicator:unchecked {
-                    background-color: #2A2A2A;
-                    border: 2px solid rgba(240, 240, 240, 0.7);
-                }
-                QCheckBox::indicator:hover {
-                    background-color: rgba(0, 180, 200, 0.25);
-                    border: 2px solid cyan;
-                }
-            """)
-            checkbox.toggled.connect(lambda checked, ct=cursor_type: self._onCursorToggled(ct, checked))
-            self.cursor_checkboxes[cursor_type] = checkbox
-            
-            row = i // 3
-            col = i % 3
-            cursor_layout.addWidget(checkbox, row, col)
+        # X1 Cursor
+        x1_checkbox = QCheckBox("X1 Cursor")
+        x1_checkbox.setChecked(False)
+        x1_checkbox.setStyleSheet("color: cyan; font-size: 11px; font-weight: bold; background: transparent; padding: 5px;")
+        x1_checkbox.toggled.connect(lambda checked: self._onCursorToggled(0, 'X1', checked))
+        self.cursor_checkboxes['X1'] = x1_checkbox
+        cursor_layout.addWidget(x1_checkbox)
+        # Y1 Cursor
+        y1_checkbox = QCheckBox("Y1 Cursor")
+        y1_checkbox.setChecked(False)
+        y1_checkbox.setStyleSheet("color: yellow; font-size: 11px; font-weight: bold; background: transparent; padding: 5px;")
+        y1_checkbox.toggled.connect(lambda checked: self._onCursorToggled(0, 'Y1', checked))
+        self.cursor_checkboxes['Y1'] = y1_checkbox
+        cursor_layout.addWidget(y1_checkbox)
+        # X2 Cursor
+        x2_checkbox = QCheckBox("X2 Cursor")
+        x2_checkbox.setChecked(False)
+        x2_checkbox.setStyleSheet("color: cyan; font-size: 11px; font-weight: bold; background: transparent; padding: 5px;")
+        x2_checkbox.toggled.connect(lambda checked: self._onCursorToggled(0, 'X2', checked))
+        self.cursor_checkboxes['X2'] = x2_checkbox
+        cursor_layout.addWidget(x2_checkbox)
+        # Y2 Cursor
+        y2_checkbox = QCheckBox("Y2 Cursor")
+        y2_checkbox.setChecked(False)
+        y2_checkbox.setStyleSheet("color: yellow; font-size: 11px; font-weight: bold; background: transparent; padding: 5px;")
+        y2_checkbox.toggled.connect(lambda checked: self._onCursorToggled(0, 'Y2', checked))
+        self.cursor_checkboxes['Y2'] = y2_checkbox
+        cursor_layout.addWidget(y2_checkbox)
+        # FFT X Cursor
+        fft_x_checkbox = QCheckBox("FFT X Cursor")
+        fft_x_checkbox.setChecked(False)
+        fft_x_checkbox.setStyleSheet("color: magenta; font-size: 11px; font-weight: bold; background: transparent; padding: 5px;")
+        fft_x_checkbox.toggled.connect(lambda checked: self._onCursorToggled(-1, 'FFT_X', checked))
+        self.cursor_checkboxes['FFT_X'] = fft_x_checkbox
+        cursor_layout.addWidget(fft_x_checkbox)
+        # FFT Y Cursor
+        fft_y_checkbox = QCheckBox("FFT Y Cursor")
+        fft_y_checkbox.setChecked(False)
+        fft_y_checkbox.setStyleSheet("color: magenta; font-size: 11px; font-weight: bold; background: transparent; padding: 5px;")
+        fft_y_checkbox.toggled.connect(lambda checked: self._onCursorToggled(-1, 'FFT_Y', checked))
+        self.cursor_checkboxes['FFT_Y'] = fft_y_checkbox
+        cursor_layout.addWidget(fft_y_checkbox)
         
         layout.addWidget(cursor_frame)
         
         # Scrolling control section
-        layout.addSpacing(15)  # Spacing between sections
-        
+        layout.addSpacing(10)  # Spacing between sections
         scrolling_frame = QFrame()
         scrolling_frame.setStyleSheet("QFrame { background: transparent; }")
         scrolling_layout = QVBoxLayout(scrolling_frame)
-        scrolling_layout.setSpacing(15)
+        scrolling_layout.setSpacing(10)
         scrolling_layout.setContentsMargins(0, 10, 0, 10)
         
         # Auto-scrolling toggle
@@ -231,22 +254,20 @@ class TriangleControlPanel(QWidget):
                 border: 2px solid rgba(255, 165, 0, 0.7);
             }
             QCheckBox::indicator:checked {
-                background-color: rgba(255, 165, 0, 0.8);
-                border: 2px solid rgba(255, 165, 0, 1.0);
+                background-color: rgba(255, 165, 0, 0.9);
+                border: 2px solid rgba(255, 165, 0, 0.9);
             }
             QCheckBox::indicator:unchecked {
                 background-color: #2A2A2A;
                 border: 2px solid rgba(255, 165, 0, 0.7);
-            }
-            QCheckBox::indicator:hover {
-                background-color: rgba(255, 165, 0, 0.25);
-                border: 2px solid rgba(255, 165, 0, 1.0);
             }
         """)
         self.scrolling_checkbox.toggled.connect(self._onScrollingToggled)
         scrolling_layout.addWidget(self.scrolling_checkbox)
         
         layout.addWidget(scrolling_frame)
+        
+        # Add stretch to push everything to top
         layout.addStretch()
     
     def _updatePositions(self):
@@ -295,6 +316,7 @@ class TriangleControlPanel(QWidget):
         if self.expanded_panel:
             self.expanded_panel.show()
             self.expanded_panel.raise_()
+            print(f"🔧 TRIANGLE PANEL: Expanded panel shown with {len(self.cursor_checkboxes)} cursor checkboxes")
         
         # Update triangle appearance
         self.update()
@@ -324,10 +346,13 @@ class TriangleControlPanel(QWidget):
         self.channelToggled.emit(channel, checked)
     
     
-    def _onCursorToggled(self, cursor_type, checked):
-        """Handle cursor toggle"""
-        self.cursor_states[cursor_type] = checked
-        self.cursorToggled.emit(cursor_type, checked)
+    def _onCursorToggled(self, channel, cursor_type, checked):
+        """Handle cursor toggle for X1, Y1, X2, Y2, FFT_X, FFT_Y"""
+        # Map the checkbox to the correct cursor key
+        cursor_key = cursor_type
+        self.cursor_states[cursor_key] = checked
+        self.cursorToggled.emit(channel, cursor_type, checked)
+        print(f"Cursor {cursor_key} {'enabled' if checked else 'disabled'}")
     
     def _onScrollingToggled(self, checked):
         """Handle scrolling toggle"""
@@ -738,7 +763,7 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         
         # Optimize view box for performance
         view_box = plot_item.getViewBox()
-        view_box.setMouseMode(view_box.RectMode)  # Disable complex mouse interactions
+        view_box.setMouseMode(pg.ViewBox.RectMode)  # Disable complex mouse interactions
         view_box.setMenuEnabled(True)  # Enable context menu - FIXED: Re-enabled right-click menu
         
         # Configure plot area
@@ -940,43 +965,28 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         time_range = self.horizontal_divisions * self.time_div / 1000.0  # Convert ms to seconds
         
         # Calculate voltage range (vertical) - use maximum voltage division for proper scaling
-        # This ensures that mV-range channels get proper vertical scaling (elongated waveforms)
         enabled_voltage_divs = [self.voltage_div[i] for i in range(4) if self.channel_enabled[i]]
         if enabled_voltage_divs:
-            # Use the maximum voltage division of enabled channels to ensure waveforms are elongated in mV range
-            # When voltage_div is small (mV range), using max ensures the Y-axis range is appropriate
             max_voltage_div = max(enabled_voltage_divs)
             voltage_range = self.vertical_divisions * max_voltage_div
         else:
-            # Fallback to maximum if no channels are enabled
             max_voltage_div = max(self.voltage_div)
             voltage_range = self.vertical_divisions * max_voltage_div
         
         # Set view range with proper oscilloscope scaling
-        if self.scrolling_mode and self.auto_scroll_enabled:
-            # For scrolling mode, center the view on the latest data
-            time_center = self.last_time_max
-            self.plot_widget.setXRange(time_center - time_range/2, time_center + time_range/2, padding=0)
-            print(f"📊 SCROLLING VIEW: Centered on time {time_center:.3f}s, range: {time_range:.3f}s")
-        else:
-            # For static mode, use centered view
-            self.plot_widget.setXRange(-time_range/2, time_range/2, padding=0)
-            print(f"📊 STATIC VIEW: Centered on 0, range: {time_range:.3f}s")
-            
+        self.plot_widget.setXRange(0, time_range, padding=0)
+        print(f"📊 VIEW: X axis set to [0, {time_range:.3f}s]")
         self.plot_widget.setYRange(-voltage_range/2, voltage_range/2, padding=0)
         
         # Update tick spacing based on current divisions
         left_axis = self.plot_widget.getAxis('left')
         bottom_axis = self.plot_widget.getAxis('bottom')
         
-        # Set voltage axis ticks to match voltage divisions
         tick_voltage_div = max_voltage_div if enabled_voltage_divs else max(self.voltage_div)
-        # Prevent division by zero by ensuring minimum tick spacing
-        major_tick = max(tick_voltage_div, 1e-6)  # Minimum 1µV tick spacing
-        minor_tick = max(major_tick/5, 1e-7)     # Minimum 0.1µV minor tick spacing
+        major_tick = max(tick_voltage_div, 1e-6)
+        minor_tick = max(major_tick/5, 1e-7)
         left_axis.setTickSpacing(major=major_tick, minor=minor_tick)
         
-        # Set time axis ticks to match time divisions  
         time_div_seconds = self.time_div / 1000.0
         bottom_axis.setTickSpacing(major=time_div_seconds, minor=time_div_seconds/5)
     
@@ -1413,10 +1423,10 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             self.updateFFTData()
     
     def generateTimeArray(self, num_samples):
-        """Generate time array for waveform data"""
+        """Generate time array for waveform data (left to right)"""
         # Calculate time span based on current time division
         time_span = self.horizontal_divisions * self.time_div / 1000.0  # Convert ms to seconds
-        return np.linspace(-time_span/2, time_span/2, num_samples)
+        return np.linspace(0, time_span, num_samples)
     
     def updateFFTData(self):
         """OPTIMIZED: Update FFT data with caching and reduced frequency"""
@@ -1661,11 +1671,15 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         else:
             self.fft_panel.hide_panel()
     
-    def _onTriangleCursorToggled(self, cursor_type, enabled):
-        """Handle cursor toggle from triangle control panel"""
-        if cursor_type in self.cursors:
-            self.cursors[cursor_type].setVisible(enabled)
-            print(f"Cursor {cursor_type} {'enabled' if enabled else 'disabled'}")
+    def _onTriangleCursorToggled(self, channel, cursor_type, enabled):
+        """Handle cursor toggle from triangle control panel for X1, Y1, X2, Y2, FFT_X, FFT_Y"""
+        cursor_key = cursor_type
+        if cursor_key in self.cursors:
+            self.cursors[cursor_key].setVisible(enabled)
+            print(f"Cursor {cursor_key} {'enabled' if enabled else 'disabled'}")
+        # Optionally, update display's cursor visibility system if needed
+        if hasattr(self, 'setCursorVisibility'):
+            self.setCursorVisibility(channel, cursor_type.lower(), enabled)
     
     # ===== TIMER CONTROL METHODS FOR RUN/STOP COMPATIBILITY =====
     

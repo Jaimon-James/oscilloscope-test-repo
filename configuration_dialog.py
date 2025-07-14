@@ -61,7 +61,7 @@ class ConfigurationDialog(QDialog):
         for ch in range(4):
             self.channel_configs[ch] = {
                 "source_type": "Unassigned",
-                "com_port": None,
+                "com_port": "",
                 "file_path": "",
                 "sampling_rate": "9000",
                 "bit_depth": "int8",

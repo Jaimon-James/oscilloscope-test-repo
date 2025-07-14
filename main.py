@@ -444,6 +444,16 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
                                     checkbox.toggled.connect(lambda checked, ch=i: triangle_panel._onChannelToggled(ch, checked))
                                     print(f"🔧 TRIANGLE: CH{i+1} checkbox synced to {backend_enabled}")
                             
+                            # Also sync cursor states for this channel
+                            if hasattr(triangle_panel, 'cursor_states'):
+                                # Initialize cursor states for this channel if not exists
+                                x_cursor_key = f'CH{i+1}_X'
+                                y_cursor_key = f'CH{i+1}_Y'
+                                if x_cursor_key not in triangle_panel.cursor_states:
+                                    triangle_panel.cursor_states[x_cursor_key] = False
+                                if y_cursor_key not in triangle_panel.cursor_states:
+                                    triangle_panel.cursor_states[y_cursor_key] = False
+                            
                             print(f"🔧 SYNC: CH{i+1} enabled={backend_enabled} (from backend config)")
                         else:
                             self.channel_enabled[i] = False

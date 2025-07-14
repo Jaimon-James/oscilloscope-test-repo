@@ -314,23 +314,64 @@ class OSCILOSCOPEV3_Backend(QObject):
         print(f"🔍 BACKEND: File readers after reload: {list(self.file_readers.keys())}")
         print(f"🔍 BACKEND: Serial ports after reload: {list(self.serial_ports.keys())}")
         
+    def auto_detect_oscilloscope_port(self, baudrate=115200, timeout=1):
+        """
+        Scan all COM ports and return the one that appears to be the oscilloscope.
+        You can enhance this by sending a specific command and checking the response.
+        """
+        ports = serial.tools.list_ports.comports()
+        for port in ports:
+            try:
+                with serial.Serial(port.device, baudrate=baudrate, timeout=timeout) as ser:
+                    # Optionally, send a command and check for a response
+                    # ser.write(b'*IDN?\n')
+                    # response = ser.readline()
+                    # if b'OSCILLOSCOPE' in response:
+                    #     return port.device
+                    # Or just check if the port opens and data is coming in
+                    return port.device
+            except (OSError, serial.SerialException):
+                continue
+        return None
+
     def load_config(self):
         """Load configuration from connect_config.json (new format) or fallback to oscilloscope_config.json."""
         # Try new config format first
         new_config_file = os.path.join(os.getcwd(), "connect_config.json")
         old_config_file = os.path.join(os.getcwd(), "oscilloscope_config.json")
-        
         try:
             if os.path.exists(new_config_file):
                 with open(new_config_file, 'r') as f:
                     config = json.load(f)
                 print(f"Configuration loaded from {new_config_file}")
+                # Auto-detect COM port if not set or not available
+                for ch_key, ch_cfg in config.get('channels', {}).items():
+                    if ch_cfg.get('source_type') == 'COMPort':
+                        com_port = ch_cfg.get('com_port', '')
+                        available_ports = [p.device for p in serial.tools.list_ports.comports()]
+                        if not com_port or com_port not in available_ports:
+                            detected_port = self.auto_detect_oscilloscope_port()
+                            if detected_port:
+                                print(f"🔎 Auto-detected oscilloscope COM port: {detected_port}")
+                                ch_cfg['com_port'] = detected_port
+                            else:
+                                print("❌ Could not auto-detect oscilloscope COM port.")
                 self.apply_new_config_format(config)
                 return config
             elif os.path.exists(old_config_file):
                 with open(old_config_file, 'r') as f:
                     config = json.load(f)
                 print(f"Configuration loaded from {old_config_file}")
+                # Auto-detect COM port if not set or not available
+                com_port = config.get('com_port', '')
+                available_ports = [p.device for p in serial.tools.list_ports.comports()]
+                if not com_port or com_port not in available_ports:
+                    detected_port = self.auto_detect_oscilloscope_port()
+                    if detected_port:
+                        print(f"🔎 Auto-detected oscilloscope COM port: {detected_port}")
+                        config['com_port'] = detected_port
+                    else:
+                        print("❌ Could not auto-detect oscilloscope COM port.")
                 self.apply_old_config_format(config)
                 return config
             else:
