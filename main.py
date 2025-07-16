@@ -1640,6 +1640,97 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         
         # Add Console B panel to layout (1/3 width like Console A)
         fft_panel_layout.addWidget(console_a_panel, 1)
+
+        # --- Add Console C panel (copy of Console B) below Console B ---
+        console_c_panel = QWidget()
+        console_c_panel.setStyleSheet(f"""
+            QWidget {{
+                background: #4A4A4A;
+                border: 2px solid #000000;
+                border-radius: {dpi_manager.scale_size(8)}px;
+                margin: 0px;
+                padding: 0px;
+            }}
+        """)
+        console_c_layout = QVBoxLayout()
+        console_c_layout.setContentsMargins(0, 0, 0, 0)
+        console_c_layout.setSpacing(dpi_manager.get_scaled_spacing(8))
+        console_c_panel.setLayout(console_c_layout)
+
+        # Console C Header
+        console_c_header = QLabel("X/Y POS")
+        console_c_header.setAlignment(Qt.AlignCenter)
+        console_c_header_font_size = dpi_manager.scale_font_size(12)
+        console_c_header.setStyleSheet(f"""
+            QLabel {{
+                color: rgba(240, 240, 240, 0.95);
+                font-family: "{FONTS['semibold']}";
+                font-size: {console_c_header_font_size}px;
+                font-weight: 600;
+                text-transform: uppercase;
+                letter-spacing: 1.0px;
+                background: transparent;
+                border: none;
+                border-bottom: 1px solid #000000;
+                padding: {dpi_manager.scale_size(8)}px;
+                margin: 0px;
+            }}
+        """)
+        console_c_layout.addWidget(console_c_header)
+
+        # --- Replace X/Y POS panel with per-channel X/Y knobs ---
+        # Remove previous single-knob code and create a grid of knobs for each channel
+        from PyQt5.QtWidgets import QGridLayout
+        xypos_grid_container = QWidget()
+        xypos_grid_layout = QGridLayout()
+        xypos_grid_layout.setContentsMargins(0, 0, 0, 0)
+        xypos_grid_layout.setSpacing(dpi_manager.get_scaled_spacing(6))
+        xypos_grid_container.setLayout(xypos_grid_layout)
+
+        self.channel_xpos_knobs = []
+        self.channel_ypos_knobs = []
+        self.channel_xpos_value_labels = []
+        self.channel_ypos_value_labels = []
+        channel_names = ["CH1", "CH2", "CH3", "CH4"]
+        for ch in range(4):
+            # X POS
+            xpos_knob = BipolarKnob(size=36, min_val=-50, max_val=50, initial_val=0)
+            xpos_label = QLabel(f"{channel_names[ch]} X")
+            xpos_label.setAlignment(Qt.AlignCenter)
+            xpos_value_label = QLabel("0.00")
+            xpos_value_label.setAlignment(Qt.AlignCenter)
+            xpos_knob.valueChanged.connect(lambda value, ch=ch: self.onChannelXPosChanged(ch, value))
+            self.channel_xpos_knobs.append(xpos_knob)
+            self.channel_xpos_value_labels.append(xpos_value_label)
+            # Y POS
+            ypos_knob = BipolarKnob(size=36, min_val=-50, max_val=50, initial_val=0)
+            ypos_label = QLabel(f"{channel_names[ch]} Y")
+            ypos_label.setAlignment(Qt.AlignCenter)
+            ypos_value_label = QLabel("0.00")
+            ypos_value_label.setAlignment(Qt.AlignCenter)
+            ypos_knob.valueChanged.connect(lambda value, ch=ch: self.onChannelYPosChanged(ch, value))
+            self.channel_ypos_knobs.append(ypos_knob)
+            self.channel_ypos_value_labels.append(ypos_value_label)
+            # Add to grid: X in col 0/2, Y in col 1/3
+            xypos_grid_layout.addWidget(xpos_label, ch, 0)
+            xypos_grid_layout.addWidget(xpos_knob, ch, 1)
+            xypos_grid_layout.addWidget(xpos_value_label, ch, 2)
+            xypos_grid_layout.addWidget(ypos_label, ch, 3)
+            xypos_grid_layout.addWidget(ypos_knob, ch, 4)
+            xypos_grid_layout.addWidget(ypos_value_label, ch, 5)
+
+        # Remove previous single-knob widgets from console_c_layout
+        for i in reversed(range(console_c_layout.count())):
+            widget = console_c_layout.itemAt(i).widget()
+            if widget is not None:
+                widget.setParent(None)
+        # Add header back
+        console_c_layout.addWidget(console_c_header)
+        # Add the new grid
+        console_c_layout.addWidget(xypos_grid_container)
+
+        # Add Console C panel to the right section of the FFT panel area, below Console B
+        fft_panel_layout.addWidget(console_c_panel, 1)
         
         # Add FFT Panel to controls layout
         controls_layout.addWidget(fft_panel_widget)
@@ -1705,42 +1796,45 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         main_container.addWidget(buttons_widget)
         
         # Interactive Command Terminal (Row 4)
-        command_terminal_widget = QWidget()
-        command_terminal_layout = QHBoxLayout()
-        command_terminal_layout.setContentsMargins(0, 0, 0, 0)
-        command_terminal_layout.setSpacing(0)
-        command_terminal_widget.setLayout(command_terminal_layout)
-        
-        # Command terminal input field with rounded corners
-        self.command_input = QLineEdit()
-        self.command_input.setPlaceholderText(">> Enter command...")
-        terminal_padding = dpi_manager.scale_size(12)
-        terminal_font_size = dpi_manager.scale_font_size(12)
-        self.command_input.setStyleSheet(f"""
-            QLineEdit {{
-                background: #2A2A2A;
-                color: #00FFFF;
-                border: 2px solid #000000;
-                border-radius: {dpi_manager.scale_size(10)}px;
-                padding: {terminal_padding}px {terminal_padding + 4}px;
-                font-family: "{FONTS['medium']}";
-                font-size: {terminal_font_size}px;
-                font-weight: 500;
-                selection-background-color: rgba(0, 255, 255, 0.3);
-            }}
-            QLineEdit::placeholder {{
-                color: rgba(0, 255, 255, 0.6);
-            }}
-            QLineEdit:focus {{
-                border: 2px solid #00FFFF;
-            }}
-        """)
-        
-        # Connect Enter key to command processing
-        self.command_input.returnPressed.connect(self.processCommand)
-        
-        command_terminal_layout.addWidget(self.command_input)
-        main_container.addWidget(command_terminal_widget)
+        # Remove the command terminal widget and replace with channel toggle buttons
+        channel_buttons_widget = QWidget()
+        channel_buttons_layout = QHBoxLayout()
+        channel_buttons_layout.setContentsMargins(0, 0, 0, 0)
+        channel_buttons_layout.setSpacing(dpi_manager.get_scaled_spacing(4))
+        channel_buttons_widget.setLayout(channel_buttons_layout)
+
+        self.channel_toggle_buttons = []
+        channel_names = ["CH1", "CH2", "CH3", "CH4"]
+        for i, name in enumerate(channel_names):
+            btn = QPushButton(name)
+            btn.setCheckable(True)
+            btn.setChecked(False)  # Start with all channels hidden
+            btn.setStyleSheet(f"""
+                QPushButton {{
+                    background: #2A2A2A;
+                    color: {['#00FFFF', '#FFFF00', '#FF00FF', '#00FF00'][i]};
+                    border: 2px solid #000000;
+                    border-radius: {dpi_manager.scale_size(10)}px;
+                    font-family: '{FONTS['medium']}';
+                    font-size: {dpi_manager.scale_font_size(13)}px;
+                    font-weight: 600;
+                    padding: {dpi_manager.scale_size(8)}px;
+                }}
+                QPushButton:checked {{
+                    background: {['#00FFFF', '#FFFF00', '#FF00FF', '#00FF00'][i]};
+                    color: #2A2A2A;
+                    border: 2px solid #000000;
+                }}
+            """)
+            btn.toggled.connect(lambda checked, ch=i: self.scope_display.setChannelEnabled(ch, checked))
+            channel_buttons_layout.addWidget(btn)
+            self.channel_toggle_buttons.append(btn)
+
+        main_container.addWidget(channel_buttons_widget)
+
+        # On startup, ensure all channels are hidden in the plot
+        for ch in range(4):
+            self.scope_display.setChannelEnabled(ch, False)
         
         # Initialize FFT display state
         self.updateFFTDisplay()
@@ -3918,6 +4012,38 @@ RUN:      {run_state}"""
         except Exception as e:
             print(f"❌ STARTUP: Error creating fresh configuration: {e}")
     
+    def onConsoleCXPosChanged(self, value):
+        """Handle X POS knob change: move selected channel in X direction."""
+        channel_idx = self.getSelectedChannelIndex()
+        # Map knob value (-50 to +50) to -2 to +2 divisions
+        x_offset = (value / 50.0) * 2.0
+        self.scope_display.setChannelXPosition(channel_idx, x_offset)
+        self.console_c_xpos_value_label.setText(f"X POS: {x_offset:.2f}")
+        self.scope_display.update()
+
+    def onConsoleCYPosChanged(self, value):
+        """Handle Y POS knob change: move selected channel in Y direction."""
+        channel_idx = self.getSelectedChannelIndex()
+        # Map knob value (-50 to +50) to -2 to +2 divisions
+        y_offset = (value / 50.0) * 2.0
+        self.scope_display.setChannelYPosition(channel_idx, y_offset)
+        self.console_c_ypos_value_label.setText(f"Y POS: {y_offset:.2f}")
+        self.scope_display.update()
+
+    def onChannelXPosChanged(self, ch, value):
+        """Handle X POS knob change for a specific channel."""
+        x_offset = (value / 50.0) * 2.0
+        self.scope_display.setChannelXPosition(ch, x_offset)
+        self.channel_xpos_value_labels[ch].setText(f"{x_offset:.2f}")
+        self.scope_display.update()
+
+    def onChannelYPosChanged(self, ch, value):
+        """Handle Y POS knob change for a specific channel."""
+        y_offset = (value / 50.0) * 2.0
+        self.scope_display.setChannelYPosition(ch, y_offset)
+        self.channel_ypos_value_labels[ch].setText(f"{y_offset:.2f}")
+        self.scope_display.update()
+
 
 def main():
     """Main function to run the oscilloscope application"""

@@ -734,7 +734,7 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         pg.setConfigOption('useOpenGL', False)       # Disable OpenGL for compatibility
         pg.setConfigOption('enableExperimental', True)  # Enable experimental features
         pg.setConfigOption('crashWarning', False)   # Disable crash warnings for performance
-        pg.setConfigOption('leftButtonPan', False)  # Disable panning to reduce processing
+        pg.setConfigOption('leftButtonPan', True)  # Disable panning to reduce processing
         pg.setConfigOption('imageAxisOrder', 'row-major')  # Optimize memory layout
     
     def setupUI(self):
@@ -763,8 +763,9 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         
         # Optimize view box for performance
         view_box = plot_item.getViewBox()
-        view_box.setMouseMode(pg.ViewBox.RectMode)  # Disable complex mouse interactions
-        view_box.setMenuEnabled(True)  # Enable context menu - FIXED: Re-enabled right-click menu
+        view_box.setMenuEnabled(True)  # Enable context menu for pan/zoom switching
+        view_box.setMouseMode(pg.ViewBox.PanMode)  # Set default to pan mode (drag to move plot)
+        # Users can right-click the plot to switch between pan and rectangle zoom modes using the context menu.
         
         # Configure plot area
         self.plot_widget.setLabel('left', 'Voltage', units='V', 
