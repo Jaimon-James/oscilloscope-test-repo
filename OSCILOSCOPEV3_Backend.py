@@ -517,6 +517,8 @@ class OSCILOSCOPEV3_Backend(QObject):
                     print(f"📡 CH{ch}: Initializing COM port connection to {com_port}")
                     if com_port:
                         self._connect_channel_to_port(ch, com_port)
+                    # Always initialize leftover_bytes for each channel
+                    self.leftover_bytes[ch] = b''
                         
             except Exception as e:
                 print(f"❌ Error initializing data source for CH{ch}: {e}")
@@ -534,7 +536,7 @@ class OSCILOSCOPEV3_Backend(QObject):
         self.file_readers.clear()
         
         # Close serial ports
-        for ch, port in self.serial_ports.items():
+        for port_name, port in self.serial_ports.items():
             if port and port.is_open:
                 try:
                     port.close()
@@ -544,13 +546,15 @@ class OSCILOSCOPEV3_Backend(QObject):
         self.leftover_bytes.clear()
     
     def _connect_channel_to_port(self, channel_idx, port_name):
-        """Connect a specific channel to a COM port."""
+        """Connect a specific channel to a COM port, sharing the port object among all channels using the same port."""
         try:
-            # Check if port is available
+            # Only open the port if it hasn't been opened yet
+            if port_name in self.serial_ports and self.serial_ports[port_name].is_open:
+                print(f"Port {port_name} already open, sharing for channel {channel_idx+1}")
+                return
             available_ports = [port.device for port in serial.tools.list_ports.comports()]
             if port_name in available_ports:
-                self.serial_ports[channel_idx] = serial.Serial(port_name, baudrate=115200, timeout=0.1)
-                self.leftover_bytes[channel_idx] = b''
+                self.serial_ports[port_name] = serial.Serial(port_name, baudrate=115200, timeout=0.1)
                 print(f"CH{channel_idx+1}: Connected to {port_name}")
             else:
                 print(f"CH{channel_idx+1}: Port {port_name} not available")
@@ -614,75 +618,78 @@ class OSCILOSCOPEV3_Backend(QObject):
     def update_data(self):
         """Main data acquisition loop with multi-source support."""
         data_updated = False
-        
         try:
             print(f"🔄 BACKEND: update_data() called - Processing {self.num_channels} channels")
             
-            # Process each channel independently
+            # --- NEW LOGIC: Group channels by COM port ---
+            com_port_to_channels = {}
             for ch in range(self.num_channels):
-                print(f"🔍 CH{ch}: enabled={self.channel_enabled[ch]}, running={self.channel_running[ch]}")
-                
-                if not self.channel_enabled[ch] or not self.channel_running[ch]:
-                    print(f"⏭️ CH{ch}: Skipping - enabled={self.channel_enabled[ch]}, running={self.channel_running[ch]}")
-                    continue
-                    
                 config = self.channel_configs[ch]
                 source_type = config["source_type"]
-                print(f"📂 CH{ch}: Source type = {source_type}")
-                
-                channel_data = None
-                
-                # Get data from appropriate source
-                if source_type == "File" and ch in self.file_readers:
-                    # Read from file
-                    reader = self.file_readers[ch]
-                    print(f"📁 CH{ch}: File reader found, is_open={reader.is_open if reader else 'None'}")
-                    if reader and reader.is_open:
-                        chunk_data = reader.read_chunk(chunk_size=100)  # Smaller chunks for smoother updates
-                        print(f"📁 CH{ch}: Read {len(chunk_data)} data points from file")
-                        if len(chunk_data) > 0:
-                            channel_data = chunk_data
-                            print(f"📁 CH{ch}: File data range: {np.min(chunk_data):.3f} to {np.max(chunk_data):.3f}")
-                    else:
-                        print(f"❌ CH{ch}: File reader not available or closed")
-                            
-                elif source_type == "COMPort" and ch in self.serial_ports:
-                    # Read from serial port
-                    serial_port = self.serial_ports[ch]
-                    print(f"📡 CH{ch}: Serial port found, is_open={serial_port.is_open if serial_port else 'None'}")
-                    if serial_port and serial_port.is_open:
-                        bytes_to_read = serial_port.in_waiting
-                        print(f"📡 CH{ch}: {bytes_to_read} bytes waiting in serial buffer")
-                        if bytes_to_read > 0:
-                            data = serial_port.read(bytes_to_read)
-                            # Handle leftover bytes for 16-bit data
+                print(f"{self.channel_names[ch]}: enabled={self.channel_enabled[ch]}, running={self.channel_running[ch]}, source_type={source_type}")
+                if source_type == "COMPort" and config["com_port"] in self.serial_ports:
+                    com_port = config["com_port"]
+                    if com_port:
+                        com_port_to_channels.setdefault(com_port, []).append(ch)
+
+            # --- Process each unique COM port only once, then broadcast to all assigned channels ---
+            for com_port, channels in com_port_to_channels.items():
+                serial_port = self.serial_ports.get(com_port)
+                if serial_port and serial_port.is_open:
+                    bytes_to_read = serial_port.in_waiting
+                    print(f"📡 COM {com_port}: {bytes_to_read} bytes waiting in serial buffer for channels {channels}")
+                    if bytes_to_read > 0:
+                        data = serial_port.read(bytes_to_read)
+                        for ch in channels:
+                            # Use per-channel leftover_bytes
                             if ch in self.leftover_bytes:
-                                data = self.leftover_bytes[ch] + data
+                                data_ch = self.leftover_bytes[ch] + data
                                 self.leftover_bytes[ch] = b''
-                            # Process serial data based on channel configuration
-                            channel_data = self._process_serial_data(ch, data)
-                            print(f"📡 CH{ch}: Processed {len(channel_data)} data points from serial")
-                        else:
-                            print(f"⚠️ CH{ch}: Serial buffer empty, injecting simulated data for debug.")
-                            # Simulate a sine wave for debug
-                            t = np.linspace(0, 0.1, 100)
-                            channel_data = 0.5 * np.sin(2 * np.pi * 5 * t)
-                            print(f"⚠️ CH{ch}: Injected {len(channel_data)} simulated points.")
+                            else:
+                                data_ch = data
+                            channel_data = self._process_serial_data(ch, data_ch)
+                            if channel_data is None:
+                                channel_data = np.array([])
+                            print(f"📡 {self.channel_names[ch]}: Processed {len(channel_data)} data points from serial (shared port)")
+                            if len(channel_data) > 0:
+                                self._update_channel_data(ch, channel_data)
+                                data_updated = True
+                                print(f"[DEBUG] {self.channel_names[ch]}: Updated plot data, first 5 points: {self.plot_data[ch][:5]}")
+                            else:
+                                print(f"⚠️ {self.channel_names[ch]}: No data to update (shared port)")
                     else:
-                        print(f"❌ CH{ch}: Serial port not available or closed")
-                        
-                elif source_type == "File" and ch not in self.file_readers:
-                    print(f"❌ CH{ch}: File source configured but no file reader initialized")
-                elif source_type == "COMPort" and ch not in self.serial_ports:
-                    print(f"❌ CH{ch}: COMPort source configured but no serial port initialized")
-                
-                # Update channel plot data if we got new data
-                if channel_data is not None and len(channel_data) > 0:
-                    print(f"✅ CH{ch}: Updating plot data with {len(channel_data)} points")
-                    self._update_channel_data(ch, channel_data)
-                    data_updated = True
+                        print(f"⚠️ COM {com_port}: Serial buffer empty for channels {channels}")
+                        t = np.linspace(0, 0.1, 100)
+                        channel_data = 0.5 * np.sin(2 * np.pi * 5 * t)
+                        for ch in channels:
+                            self._update_channel_data(ch, channel_data)
+                            data_updated = True
+                            print(f"[DEBUG] {self.channel_names[ch]}: Updated plot data, first 5 points: {self.plot_data[ch][:5]}")
                 else:
-                    print(f"⚠️ CH{ch}: No data to update")
+                    print(f"❌ COM {com_port}: Serial port not available or closed for channels {channels}")
+                        
+            # --- Process file sources and any COMPort channels not handled above (should be none) ---
+            for ch in range(self.num_channels):
+                config = self.channel_configs[ch]
+                source_type = config["source_type"]
+                channel_data = np.array([])
+                if not self.channel_enabled[ch] or not self.channel_running[ch]:
+                    continue
+                if source_type == "File" and ch in self.file_readers:
+                    reader = self.file_readers[ch]
+                    if reader and reader.is_open:
+                        chunk_data = reader.read_chunk(chunk_size=100)
+                        if chunk_data is not None and len(chunk_data) > 0:
+                            channel_data = chunk_data
+                    if len(channel_data) > 0:
+                        self._update_channel_data(ch, channel_data)
+                        data_updated = True
+                        print(f"[DEBUG] {self.channel_names[ch]}: Updated plot data, first 5 points: {self.plot_data[ch][:5]}")
+                elif source_type == "File" and ch not in self.file_readers:
+                    print(f"❌ {self.channel_names[ch]}: File source configured but no file reader initialized")
+                elif source_type == "COMPort" and config["com_port"] not in self.serial_ports:
+                    print(f"❌ {self.channel_names[ch]}: COMPort source configured but no serial port initialized")
+                # COMPort channels with serial_ports are handled above
             
             # Update math channel if enabled and data was updated
             if data_updated and self.math_enabled:
@@ -926,41 +933,35 @@ class OSCILOSCOPEV3_Backend(QObject):
                         print(f"📊 CH{i}: Using current data ({len(channel_data)} points)")
                     else:
                         print(f"📊 CH{i}: Using current data (None)")
-                
+                # Ensure channel_data is not None
+                if channel_data is None:
+                    channel_data = np.array([])
                 # Apply position and scaling adjustments
                 plot_data_adjusted = channel_data.copy()
                 if self.channel_vdiv[i] < 1:
                     plot_data_adjusted *= 1000
                 plot_data_adjusted += self.channel_ypos[i]
-                
                 # Apply horizontal position
                 x_offset = int(self.channel_xpos[i] * len(channel_data))
                 plot_data_adjusted = np.roll(plot_data_adjusted, x_offset)
-                
                 # Create time base using channel-specific sampling rate
                 channel_sampling_rate = self.channel_configs[i].get("sampling_rate", 9000)
-                
                 # CRITICAL FIX: Create display-friendly time base
                 # For oscilloscope display, normalize time to a reasonable range
                 num_points = len(plot_data_adjusted)
-                
                 # Option 1: Short time window (good for oscilloscope-like display)
                 # Show data as if it's a ~100ms window regardless of actual duration
                 display_duration = 0.1  # 100ms window for oscilloscope display
                 time_base = np.linspace(0, display_duration, num_points)
-                
                 # Option 2: Use actual time but limit to reasonable range
                 # actual_duration = num_points / channel_sampling_rate
                 # if actual_duration > 1.0:  # If longer than 1 second, scale down
                 #     time_base = np.linspace(0, 1.0, num_points)
                 # else:
                 #     time_base = np.linspace(0, actual_duration, num_points)
-                
                 print(f"📊 CH{i}: Normalized time range for display: 0.000 to {display_duration:.3f}s ({num_points} points)")
-                
                 print(f"📊 CH{i}: Voltage range: {np.min(plot_data_adjusted):.3f} to {np.max(plot_data_adjusted):.3f}")
                 print(f"📊 CH{i}: Time range: {np.min(time_base):.6f} to {np.max(time_base):.6f}")
-                
                 display_data["channels"][i] = {
                     "voltage_data": plot_data_adjusted.tolist(),
                     "time_data": time_base.tolist(),
