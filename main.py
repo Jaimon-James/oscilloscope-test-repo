@@ -11,7 +11,8 @@ import datetime
 import numpy as np
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                              QHBoxLayout, QGridLayout, QLabel, QComboBox, QPushButton,
-                             QFrame, QSizePolicy, QSlider, QScrollArea, QRadioButton, QButtonGroup, QMenu, QLineEdit)
+                             QFrame, QSizePolicy, QSlider, QScrollArea, QRadioButton, QButtonGroup, QMenu, QLineEdit,
+                             QDialog, QTabWidget, QDialogButtonBox)
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal, QSize, QRect, QPoint
 from PyQt5.QtGui import (QPainter, QPen, QBrush, QColor, QFont, QPixmap, 
                          QPainterPath, QLinearGradient, QRadialGradient, QGuiApplication, QFontDatabase)
@@ -1689,35 +1690,25 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
 
         self.channel_xpos_knobs = []
         self.channel_ypos_knobs = []
-        self.channel_xpos_value_labels = []
-        self.channel_ypos_value_labels = []
         channel_names = ["CH1", "CH2", "CH3", "CH4"]
         for ch in range(4):
             # X POS
             xpos_knob = BipolarKnob(size=36, min_val=-50, max_val=50, initial_val=0)
             xpos_label = QLabel(f"{channel_names[ch]} X")
             xpos_label.setAlignment(Qt.AlignCenter)
-            xpos_value_label = QLabel("0.00")
-            xpos_value_label.setAlignment(Qt.AlignCenter)
             xpos_knob.valueChanged.connect(lambda value, ch=ch: self.onChannelXPosChanged(ch, value))
             self.channel_xpos_knobs.append(xpos_knob)
-            self.channel_xpos_value_labels.append(xpos_value_label)
             # Y POS
             ypos_knob = BipolarKnob(size=36, min_val=-50, max_val=50, initial_val=0)
             ypos_label = QLabel(f"{channel_names[ch]} Y")
             ypos_label.setAlignment(Qt.AlignCenter)
-            ypos_value_label = QLabel("0.00")
-            ypos_value_label.setAlignment(Qt.AlignCenter)
             ypos_knob.valueChanged.connect(lambda value, ch=ch: self.onChannelYPosChanged(ch, value))
             self.channel_ypos_knobs.append(ypos_knob)
-            self.channel_ypos_value_labels.append(ypos_value_label)
-            # Add to grid: X in col 0/2, Y in col 1/3
+            # Add to grid: X in col 0/2, Y in col 1/3 (no value labels)
             xypos_grid_layout.addWidget(xpos_label, ch, 0)
             xypos_grid_layout.addWidget(xpos_knob, ch, 1)
-            xypos_grid_layout.addWidget(xpos_value_label, ch, 2)
-            xypos_grid_layout.addWidget(ypos_label, ch, 3)
-            xypos_grid_layout.addWidget(ypos_knob, ch, 4)
-            xypos_grid_layout.addWidget(ypos_value_label, ch, 5)
+            xypos_grid_layout.addWidget(ypos_label, ch, 2)
+            xypos_grid_layout.addWidget(ypos_knob, ch, 3)
 
         # Remove previous single-knob widgets from console_c_layout
         for i in reversed(range(console_c_layout.count())):
@@ -3357,15 +3348,11 @@ Uptime: {stats.get('uptime', 0):.1f}s"""
         self.updateTerminalDisplay()
     
     def toggleMeasure(self):
-        """Toggle measurement display and update values for selected channel"""
-        print("🔍 MEASURE button clicked - updating measurements for selected channel")
-        
-        # Get the currently selected channel from Console A dropdown
+        """Toggle measurement display and show popup for selected channel"""
+        print("🔍 MEASURE button clicked - showing measurement dialog for selected channel")
         try:
             selected_channel_text = self.channel_combo.currentText()
             print(f"🔍 MEASURE: Selected channel from Console A: {selected_channel_text}")
-            
-            # Extract channel index (0-3) from "Channel X" text
             if "Channel 1" in selected_channel_text:
                 channel_idx = 0
             elif "Channel 2" in selected_channel_text:
@@ -3375,23 +3362,31 @@ Uptime: {stats.get('uptime', 0):.1f}s"""
             elif "Channel 4" in selected_channel_text:
                 channel_idx = 3
             else:
-                channel_idx = 0  # Default to Channel 1
+                channel_idx = 0
                 print(f"⚠️ MEASURE: Could not parse channel, defaulting to Channel 1")
-            
-            print(f"🔍 MEASURE: Updating measurements for CH{channel_idx + 1} (index {channel_idx})")
-            
-            # Force measurement update for the selected channel
-            self.updateMeasurementsForChannel(channel_idx)
-            
-            # Update the display to reflect new measurements
-            self.updateTerminalDisplay()
-            
-            print(f"✅ MEASURE: Successfully updated measurements for CH{channel_idx + 1}")
-            
+            print(f"🔍 MEASURE: Showing measurements for CH{channel_idx + 1} (index {channel_idx})")
+            # Get data for the selected channel
+            if hasattr(self.scope_display, 'channel_waveforms') and len(self.scope_display.channel_waveforms) > channel_idx:
+                channel_waveform = self.scope_display.channel_waveforms[channel_idx]
+                if hasattr(channel_waveform, 'get_data'):
+                    waveform_data = channel_waveform.get_data()
+                    channel_data = [y for _, y in waveform_data]
+                elif isinstance(channel_waveform, list) and len(channel_waveform) > 0:
+                    channel_data = [y for _, y in channel_waveform]
+                else:
+                    channel_data = None
+            else:
+                channel_data = None
+            # Get sampling rate and vdiv
+            config = self.config_manager.get_config()
+            channel_config = config.get('channels', {}).get(f'channel_{channel_idx}', {})
+            sampling_rate = int(channel_config.get('sampling_rate', 8000))
+            vdiv = float(channel_config.get('voltage_div', 1.0))
+            # Show the measurement dialog
+            dialog = SignalMeasurementsDialog(channel_data, sampling_rate, vdiv, self)
+            dialog.exec_()
         except Exception as e:
-            print(f"❌ MEASURE: Error updating measurements: {e}")
-            # Fallback to updating all measurements
-            self.updateTerminalDisplay()
+            print(f"❌ MEASURE: Error showing measurement dialog: {e}")
     
     def updateMeasurementsForChannel(self, channel_idx):
         """Update measurements specifically for the given channel"""
@@ -4018,7 +4013,7 @@ RUN:      {run_state}"""
         # Map knob value (-50 to +50) to -2 to +2 divisions
         x_offset = (value / 50.0) * 2.0
         self.scope_display.setChannelXPosition(channel_idx, x_offset)
-        self.console_c_xpos_value_label.setText(f"X POS: {x_offset:.2f}")
+        # Remove value label update
         self.scope_display.update()
 
     def onConsoleCYPosChanged(self, value):
@@ -4027,21 +4022,21 @@ RUN:      {run_state}"""
         # Map knob value (-50 to +50) to -2 to +2 divisions
         y_offset = (value / 50.0) * 2.0
         self.scope_display.setChannelYPosition(channel_idx, y_offset)
-        self.console_c_ypos_value_label.setText(f"Y POS: {y_offset:.2f}")
+        # Remove value label update
         self.scope_display.update()
 
     def onChannelXPosChanged(self, ch, value):
         """Handle X POS knob change for a specific channel."""
         x_offset = (value / 50.0) * 2.0
         self.scope_display.setChannelXPosition(ch, x_offset)
-        self.channel_xpos_value_labels[ch].setText(f"{x_offset:.2f}")
+        # Remove value label update
         self.scope_display.update()
 
     def onChannelYPosChanged(self, ch, value):
         """Handle Y POS knob change for a specific channel."""
         y_offset = (value / 50.0) * 2.0
         self.scope_display.setChannelYPosition(ch, y_offset)
-        self.channel_ypos_value_labels[ch].setText(f"{y_offset:.2f}")
+        # Remove value label update
         self.scope_display.update()
 
 
