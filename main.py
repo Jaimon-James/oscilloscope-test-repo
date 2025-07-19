@@ -2065,9 +2065,26 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         current_channel_idx = self.getSelectedChannelIndex()
         
         # Update trigger level using backend trigger system
-        trigger_message = self.trigger_system.set_global_trigger_level(
-            value, self.channel_voltage_div
-        )
+        if hasattr(self, 'backend_manager') and self.backend_manager:
+            # Convert percentage to voltage based on channel V/div
+            vdiv = self.backend_manager.channel_vdiv[current_channel_idx] if current_channel_idx < len(self.backend_manager.channel_vdiv) else 1.0
+            voltage = (value / 100.0) * (vdiv * 4)  # Allow trigger within ±4 divisions
+            
+            self.backend_manager.set_global_trigger(
+                enabled=True,
+                channel=current_channel_idx,
+                level=voltage
+            )
+            
+            # Format trigger level display with appropriate units
+            if vdiv < 1:
+                trigger_str = f"{voltage*1000:.1f} mV"
+            else:
+                trigger_str = f"{voltage:.3f} V"
+            
+            print(f"✅ TRIGGER: Level set to {trigger_str} for CH{current_channel_idx+1}")
+        else:
+            print("⚠️ TRIGGER: Backend manager not available")
         
         # Update the value display
         self.trigger_value_label.setText(f"Trigger: {value:.1f}%")
@@ -2075,33 +2092,32 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         # Batch the terminal update
         self.batchUpdate('terminal', value)
         
-        # Print trigger status for debugging
-        print(f"Trigger updated: {trigger_message}")
-        
     def onTriggerEdgeChanged(self, edge_text):
         """Handle trigger edge selection change"""
         # Convert UI text to backend format
-        edge_symbol = "↑" if "Rising" in edge_text else "↓"
+        edge = "Rising" if "Rising" in edge_text else "Falling"
         
         # Update trigger edge using backend trigger system
-        edge_message = self.trigger_system.set_global_trigger_edge(edge_symbol)
+        if hasattr(self, 'backend_manager') and self.backend_manager:
+            self.backend_manager.set_global_trigger(edge=edge)
+            print(f"✅ TRIGGER: Edge set to {edge}")
+        else:
+            print("⚠️ TRIGGER: Backend manager not available")
         
         # Batch the terminal update
         self.batchUpdate('terminal', edge_text)
         
-        # Print edge status for debugging
-        print(f"Trigger edge updated: {edge_message}")
-        
     def onTriggerModeChanged(self, mode_text):
         """Handle trigger mode selection change"""
         # Update trigger mode using backend trigger system
-        mode_message = self.trigger_system.set_global_trigger_mode(mode_text)
+        if hasattr(self, 'backend_manager') and self.backend_manager:
+            self.backend_manager.set_global_trigger(mode=mode_text)
+            print(f"✅ TRIGGER: Mode set to {mode_text}")
+        else:
+            print("⚠️ TRIGGER: Backend manager not available")
         
         # Update terminal display
         self.updateTerminalDisplay()
-        
-        # Print mode status for debugging
-        print(f"Trigger mode updated: {mode_message}")
         
     def onControlKnobChanged(self, value):
         """Handle control knob change"""
@@ -2170,8 +2186,11 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             self.scope_display.setChannelEnabled(i, i == channel_idx)
             
         # Set trigger source to selected channel
-        trigger_source_message = self.trigger_system.set_trigger_source(channel_idx)
-        print(f"Trigger source updated: {trigger_source_message}")
+        if hasattr(self, 'backend_manager') and self.backend_manager:
+            self.backend_manager.set_global_trigger(channel=channel_idx)
+            print(f"✅ TRIGGER: Source set to CH{channel_idx+1}")
+        else:
+            print("⚠️ TRIGGER: Backend manager not available")
         
         # Update time division knob to reflect selected channel's time division
         self.updateTimeDivisionForSelectedChannel()
@@ -2287,19 +2306,25 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             elif command == "singlechannel":
                 self.enableMultiChannelView(enable_all=False)
                 print("Single-channel view enabled")
-            elif command == "trigger enable":
-                self.trigger_system.toggle_global_trigger(True)
-                print("Global trigger enabled")
-            elif command == "trigger disable":
-                self.trigger_system.toggle_global_trigger(False)
-                print("Global trigger disabled")
-            elif command == "help":
-                print("Available commands: config, reload, multichannel, singlechannel, trigger enable, trigger disable, help")
+        elif command == "trigger enable":
+            if hasattr(self, 'backend_manager') and self.backend_manager:
+                self.backend_manager.set_global_trigger(enabled=True)
+                print("✅ Global trigger enabled")
             else:
+                print("⚠️ Backend manager not available")
+        elif command == "trigger disable":
+            if hasattr(self, 'backend_manager') and self.backend_manager:
+                self.backend_manager.set_global_trigger(enabled=False)
+                print("❌ Global trigger disabled")
+            else:
+                print("⚠️ Backend manager not available")
+        elif command == "help":
+                print("Available commands: config, reload, multichannel, singlechannel, trigger enable, trigger disable, help")
+        else:
                 print(f"Unknown command: {command}")
                 
-            self.command_input.clear()
-            self.updateTerminalDisplay()
+                self.command_input.clear()
+                self.updateTerminalDisplay()
             
     def openConfigurationDialog(self):
         """Open the configuration dialog"""
@@ -2474,11 +2499,11 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             print(f"Error checking configuration file changes: {e}")
     
     def reloadConfiguration(self):
-        """Reload configuration from file and apply changes"""
+        """Reload configuration using unified config system"""
         try:
-            print("🔄 Reloading configuration from file...")
+            print("🔄 Reloading configuration using unified system...")
             
-            # Reload configuration using the config manager
+            # Reload configuration using the centralized config manager
             self.config_manager.reload()
             config = self.config_manager.get_config()
             
@@ -2486,7 +2511,14 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
                 print("❌ Failed to reload configuration")
                 return False
             
-            print(f"✅ Configuration reloaded")
+            print(f"✅ Configuration reloaded from centralized manager")
+            
+            # Reload backend configuration using unified system
+            if hasattr(self, 'backend_manager') and self.backend_manager:
+                self.backend_manager.load_config()  # Use unified config system
+                print("✅ Backend configuration reloaded using unified system")
+            else:
+                print("⚠️ Backend manager not available")
             
             # Apply the reloaded configuration to data source manager
             self.applyConfigurationToDataSource()
@@ -2500,7 +2532,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             # Update terminal display to reflect changes
             self.updateTerminalDisplay()
             
-            print("✅ Configuration reload completed successfully")
+            print("✅ Unified configuration reload completed successfully")
             return True
             
         except Exception as e:
@@ -3055,32 +3087,25 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
     def initializeUltraThreading(self):
         """Initialize ultra-high performance threading system for zero-lag response"""
         print("Initializing Ultra-Threading System for maximum performance...")
-        
-        # Connect real-time NIT updates (60 FPS instead of 5 FPS)
         ultra_thread_manager.threads['nit_updater'].nitUpdated.connect(self.onRealTimeNITUpdate)
-        
-        # Connect dedicated control panel thread for immediate response
         ultra_thread_manager.threads['control_panel'].controlUpdated.connect(self.onControlPanelUpdate)
-        
-        # Start all ultra-performance threads
         ultra_thread_manager.start_all_threads()
-        
-        # Set up real-time measurement generation
-        self.setupRealTimeMeasurements()
-        
+        # Ensure NIT updater is running
+        if not hasattr(self, 'measurement_timer') or not self.measurement_timer.isActive():
+            self.setupRealTimeMeasurements()
         print("Ultra-Threading System initialized: 8 threads active for professional-grade performance")
     
     def onRealTimeNITUpdate(self, measurement_data):
         """Handle real-time NIT updates at 60 FPS (vs previous 5 FPS)"""
-        # Update measurements display with ultra-low latency
+        print(f"[DEBUG] onRealTimeNITUpdate: {measurement_data}")
         if hasattr(self, 'measurements_display'):
             measurements_text = self.formatMeasurementsForNIT(measurement_data)
             self.measurements_display.setText(measurements_text)
-        
-        # Update system display with performance stats
+            self.measurements_display.update()
         if hasattr(self, 'system_display'):
             system_text = self.formatSystemStatsForNIT()
             self.system_display.setText(system_text)
+            self.system_display.update()
     
     def onControlPanelUpdate(self, control_action):
         """Handle immediate control panel updates at 120 FPS"""
@@ -3099,20 +3124,27 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
     
     def setupRealTimeMeasurements(self):
         """Setup real-time measurement generation for NIT thread"""
-        # Start a timer to generate measurement data for the NIT thread
-        self.measurement_timer = QTimer()
+        if not hasattr(self, 'measurement_timer'):
+            self.measurement_timer = QTimer()
         self.measurement_timer.timeout.connect(self.generateMeasurementData)
-        self.measurement_timer.start(16)  # 60 FPS measurement generation
+        if not self.measurement_timer.isActive():
+            self.measurement_timer.start(16)  # 60 FPS measurement generation
+        print("Measurement timer started for NIT updates")
     
     def generateMeasurementData(self):
         """Generate measurement data for real-time NIT updates"""
-        # Get current waveform data from oscilloscope display
+        print("[DEBUG] generateMeasurementData called")
         if hasattr(self.scope_display, 'waveform_data') and len(self.scope_display.waveform_data) > 0:
-            # Calculate measurements from current waveform
             measurements = self.calculateCurrentMeasurements()
-            
-            # Queue measurements for NIT thread processing
+            print(f"[DEBUG] Measurements generated: {measurements}")
             ultra_thread_manager.threads['nit_updater'].queue_measurements(measurements)
+        else:
+            print("[DEBUG] No waveform data available for measurements")
+            # Show 'No Data' in panel
+            self.measurements_display.setText("MEASUREMENTS\nNo Data")
+            self.system_display.setText("SYSTEM STATUS\nNo Data")
+            self.measurements_display.update()
+            self.system_display.update()
     
     def formatMeasurementsForNIT(self, measurement_data):
         """Format measurement data for NIT terminal display"""
@@ -3149,46 +3181,40 @@ Uptime: {stats.get('uptime', 0):.1f}s"""
         return system_text
     
     def calculateCurrentMeasurements(self):
-        """Calculate measurements from current waveform data"""
-        if not hasattr(self.scope_display, 'waveform_data') or not self.scope_display.waveform_data:
-            return self.current_measurements
-        
-        # Extract Y values from waveform data
-        y_values = [y for _, y in self.scope_display.waveform_data]
-        
-        if len(y_values) == 0:
-            return self.current_measurements
-        
-        # Calculate basic measurements
-        vmax = max(y_values)
-        vmin = min(y_values)
-        vpp = vmax - vmin
-        vavg = sum(y_values) / len(y_values)
-        vrms = (sum(y**2 for y in y_values) / len(y_values)) ** 0.5
-        
-        # Calculate frequency using FFT
+        """Calculate current measurements using backend"""
         try:
-            fft_data = np.fft.fft(y_values)
-            freqs = np.fft.fftfreq(len(y_values), d=1.0/1000)  # 1kHz sampling rate
-            positive_freqs = freqs[freqs > 0]
-            positive_magnitudes = np.abs(fft_data[freqs > 0])
+            measurements = {}
             
-            if len(positive_magnitudes) > 0:
-                peak_idx = np.argmax(positive_magnitudes)
-                frequency = positive_freqs[peak_idx] if peak_idx < len(positive_freqs) else 0.0
+            # Get measurements from backend
+            if hasattr(self, 'backend_manager') and self.backend_manager:
+                measurements = self.backend_manager.get_all_measurements()
+                print(f"✅ MEASUREMENTS: Retrieved from backend - {len(measurements)} channels")
             else:
-                frequency = 0.0
-        except Exception:
-            frequency = 0.0
-        
-        return {
-            'frequency': frequency,
-            'vmax': vmax,
-            'vmin': vmin,
-            'vpp': vpp,
-            'vrms': vrms,
-            'vavg': vavg
-        }
+                print("⚠️ MEASUREMENTS: Backend not available, using fallback")
+                # Fallback: calculate basic measurements from display data
+                for i in range(4):  # 4 channels
+                    if hasattr(self.scope_display, 'channel_waveforms') and i < len(self.scope_display.channel_waveforms):
+                        channel_data = self.scope_display.channel_waveforms[i]
+                        if channel_data:
+                            # Extract voltage values
+                            voltages = [v for _, v in channel_data]
+                            if voltages:
+                                vmax = max(voltages)
+                                vmin = min(voltages)
+                                vpp = vmax - vmin
+                                vrms = np.sqrt(np.mean(np.square(voltages)))
+                                
+                                measurements[f'ch{i+1}'] = {
+                                    'vmax': vmax, 'vmin': vmin, 'vpp': vpp, 'vrms': vrms,
+                                    'vavg': np.mean(voltages), 'frequency': 0.0, 'period': 0.0,
+                                    'duty_cycle': 0.0, 'rise_time': 0.0, 'fall_time': 0.0
+                                }
+            
+            return measurements
+            
+        except Exception as e:
+            print(f"❌ MEASUREMENTS: Error calculating measurements: {e}")
+            return {}
     
     def processKnobUpdate(self, knob_id, value):
         """Process knob updates with immediate response"""
@@ -3568,10 +3594,12 @@ Uptime: {stats.get('uptime', 0):.1f}s"""
     
     def updateTerminalDisplay(self):
         """Ultra-optimized terminal display update with aggressive throttling"""
-        # Use throttler to prevent excessive updates
         def _actual_update():
             self._performTerminalUpdate()
-        
+            if hasattr(self, 'measurements_display'):
+                self.measurements_display.update()
+            if hasattr(self, 'system_display'):
+                self.system_display.update()
         self.terminal_throttler.throttle_call(_actual_update)
     
     def _performTerminalUpdate(self):
@@ -3677,13 +3705,14 @@ PWid:    415μs"""
         trigger_edge = "Rising"
         trigger_mode = "AUTO"
         
-        if hasattr(self, 'trigger_system') and self.trigger_system:
-            if hasattr(self.trigger_system, 'global_trigger_enabled'):
-                trigger_state = "ENABLED" if self.trigger_system.global_trigger_enabled else "DISABLED"
-            if hasattr(self.trigger_system, 'global_trigger_edge'):
-                trigger_edge = self.trigger_system.global_trigger_edge
-            if hasattr(self.trigger_system, 'global_trigger_mode'):
-                trigger_mode = self.trigger_system.global_trigger_mode
+        if hasattr(self, 'backend_manager') and self.backend_manager:
+            trigger_state = "ENABLED" if self.backend_manager.global_trigger_enabled else "DISABLED"
+            trigger_edge = self.backend_manager.global_trigger_edge
+            trigger_mode = self.backend_manager.global_trigger_mode
+        else:
+            trigger_state = "N/A"
+            trigger_edge = "N/A"
+            trigger_mode = "N/A"
         
         # Dynamic system data with real values
         # Backend format functions removed - using temporary fallback
@@ -3720,17 +3749,22 @@ RUN:      {run_state}"""
         self.system_display.setText(system_text)
     
     def onMathToggle(self):
-        """Handle math panel ON/OFF toggle"""
+        """Handle math panel ON/OFF toggle using backend"""
         self.math_enabled = not self.math_enabled
+        
+        # Update backend math state
+        if hasattr(self, 'backend_manager') and self.backend_manager:
+            self.backend_manager.set_math_enabled(enabled=self.math_enabled)
+        
         if self.math_enabled:
             self.math_button.setText("ON")
-            print("Math panel turned ON")
+            print("✅ MATH TOGGLE: Math panel turned ON")
             # Calculate math result when enabled
             self.math_update_needed = True
             self.calculateMathResult()
         else:
             self.math_button.setText("OFF")
-            print("Math panel turned OFF")
+            print("❌ MATH TOGGLE: Math panel turned OFF")
             # Clear math result when disabled
             self.math_result_data = []
             # Disable math channel display
@@ -3741,37 +3775,54 @@ RUN:      {run_state}"""
         self.updateTerminalDisplay()
     
     def onOperationChanged(self, operation):
-        """Handle operation dropdown change"""
+        """Handle operation dropdown change using backend"""
         self.math_operation = operation
         self.math_update_needed = True
-        print(f"Math operation changed to: {operation}")
+        
+        # Update backend math operation
+        if hasattr(self, 'backend_manager') and self.backend_manager:
+            self.backend_manager.set_math_enabled(operation=operation)
+        
+        print(f"✅ MATH OP: Operation changed to: {operation}")
         
         # Trigger math calculation if math panel is enabled
         if self.math_enabled:
             self.calculateMathResult()
     
     def onSource1Changed(self, source):
-        """Handle source 1 dropdown change"""
+        """Handle source 1 dropdown change using backend"""
         self.math_source1 = source
         self.math_update_needed = True
-        print(f"Math source 1 changed to: {source}")
+        
+        # Update backend math source 1
+        if hasattr(self, 'backend_manager') and self.backend_manager:
+            source1_idx = int(source.split()[-1]) - 1  # "Channel 1" -> 0
+            self.backend_manager.set_math_enabled(source1=source1_idx)
+        
+        print(f"✅ MATH SRC1: Source 1 changed to: {source}")
         
         # Trigger math calculation if math panel is enabled
         if self.math_enabled:
             self.calculateMathResult()
     
     def onSource2Changed(self, source):
-        """Handle source 2 dropdown change"""
+        """Handle source 2 dropdown change using backend"""
         self.math_source2 = source
         self.math_update_needed = True
-        print(f"Math source 2 changed to: {source}")
         
-        # Trigger math calculation if math panel is enabled
+        # Update backend math source 2
+        if hasattr(self, 'backend_manager') and self.backend_manager:
+            source2_idx = int(source.split()[-1]) - 1  # "Channel 2" -> 1
+            self.backend_manager.set_math_enabled(source2=source2_idx)
+        
+        print(f"✅ MATH SRC2: Source 2 changed to: {source}")
+        
+        # Trigger math calculation if math panel is enhanced
         if self.math_enabled:
             self.calculateMathResult()
     
     def calculateMathResult(self):
-        """Calculate math operation result between selected channels"""
+        """Calculate math operation result using backend"""
         try:
             if not self.math_enabled or not self.math_update_needed:
                 return
@@ -3785,31 +3836,46 @@ RUN:      {run_state}"""
                 print("Invalid channel indices for math operation")
                 return
             
-            # Get channel data from display
-            if hasattr(self.scope_display, 'channel_waveforms'):
-                ch1_data = list(self.scope_display.channel_waveforms[source1_idx])
-                ch2_data = list(self.scope_display.channel_waveforms[source2_idx])
+            # Use backend for math calculation
+            if hasattr(self, 'backend_manager') and self.backend_manager:
+                # Configure backend math settings
+                self.backend_manager.set_math_enabled(
+                    enabled=True,
+                    operation=self.math_operation,
+                    source1=source1_idx,
+                    source2=source2_idx
+                )
                 
-                if len(ch1_data) > 0 and len(ch2_data) > 0:
-                    # Backend execute_math_operation removed - to be implemented in new backend
-                    # self.math_result_data = execute_math_operation(
-                    #     self.math_operation, ch1_data, ch2_data
-                    # )
-                    self.math_result_data = []  # Temporary fallback
+                # Trigger math calculation in backend
+                self.backend_manager.update_math()
+                
+                # Get math result from backend
+                if hasattr(self.backend_manager, 'math_result') and self.backend_manager.math_result is not None:
+                    # Convert numpy array to list of (time, voltage) tuples for display
+                    math_data = self.backend_manager.math_result
+                    time_base = np.linspace(0, len(math_data) / 9000, len(math_data))
                     
-                    if self.math_result_data:
-                        print(f"Math result calculated: {len(self.math_result_data)} points")
-                        # Update display with math result (will be implemented next)
-                        self.updateMathChannelDisplay()
-                    else:
-                        print("Math calculation failed - backend removed")
+                    # Create time-voltage pairs
+                    self.math_result_data = list(zip(time_base, math_data))
+                    
+                    print(f"✅ MATH: Result calculated - {len(self.math_result_data)} points")
+                    print(f"✅ MATH: Operation: {self.math_operation}")
+                    print(f"✅ MATH: Sources: {self.math_source1} and {self.math_source2}")
+                    
+                    # Update display with math result
+                    self.updateMathChannelDisplay()
                 else:
-                    print("Insufficient channel data for math operation")
+                    print("❌ MATH: No math result available from backend")
+                    self.math_result_data = []
+            else:
+                print("⚠️ MATH: Backend not available")
+                self.math_result_data = []
             
             self.math_update_needed = False
             
         except Exception as e:
             print(f"Error calculating math result: {e}")
+            self.math_result_data = []
     
     def updateMathChannelDisplay(self):
         """Update display with math result data"""
@@ -3822,6 +3888,22 @@ RUN:      {run_state}"""
             # Clear math channel if no data
             self.scope_display.enableMathChannel(False)
             self.scope_display.clearMathChannel()
+    
+    def onMathPositionChanged(self, value):
+        """Handle math position knob change using backend"""
+        print(f"🔘 MATH POS: Position knob value: {value}")
+        # Map knob value (-50 to +50) to voltage offset
+        position_offset = (value / 50.0) * 2.0
+        print(f"🔘 MATH POS: Mapped to voltage offset: {position_offset}")
+        
+        # Update backend math position
+        if hasattr(self, 'backend_manager') and self.backend_manager:
+            self.backend_manager.set_math_position(position_offset)
+        
+        # Recalculate math if enabled
+        if self.math_enabled:
+            self.math_update_needed = True
+            self.calculateMathResult()
     
     def onFFTToggle(self):
         """Handle FFT panel ON/OFF toggle"""

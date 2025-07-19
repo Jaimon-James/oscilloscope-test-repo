@@ -271,7 +271,7 @@ class OSCILOSCOPEV3_Backend(QObject):
         
         # Global Time/Trigger settings
         self.global_tdiv = self.time_divisions[self.default_tdiv_index]
-        self.global_trigger_enabled = False
+        self.global_trigger_enabled = True
         self.global_trigger_channel = 0  # Which channel to trigger on (0-3)
         self.global_trigger_level = 0.0
         self.global_trigger_edge = 'Rising'
@@ -286,7 +286,7 @@ class OSCILOSCOPEV3_Backend(QObject):
         self.channel_ypos = [0.0] * self.num_channels
         
         # Math channel settings
-        self.math_enabled = False
+        self.math_enabled = True
         self.math_operation = "+"
         self.math_source1 = 0
         self.math_source2 = 1
@@ -335,56 +335,52 @@ class OSCILOSCOPEV3_Backend(QObject):
         return None
 
     def load_config(self):
-        """Load configuration from connect_config.json (new format) or fallback to oscilloscope_config.json."""
-        # Try new config format first
-        new_config_file = os.path.join(os.getcwd(), "connect_config.json")
-        old_config_file = os.path.join(os.getcwd(), "oscilloscope_config.json")
+        """Load configuration using the centralized config manager."""
         try:
-            if os.path.exists(new_config_file):
-                with open(new_config_file, 'r') as f:
-                    config = json.load(f)
-                print(f"Configuration loaded from {new_config_file}")
-                # Auto-detect COM port if not set or not available
-                for ch_key, ch_cfg in config.get('channels', {}).items():
-                    if ch_cfg.get('source_type') == 'COMPort':
-                        com_port = ch_cfg.get('com_port', '')
-                        available_ports = [p.device for p in serial.tools.list_ports.comports()]
-                        if not com_port or com_port not in available_ports:
-                            detected_port = self.auto_detect_oscilloscope_port()
-                            if detected_port:
-                                print(f"🔎 Auto-detected oscilloscope COM port: {detected_port}")
-                                ch_cfg['com_port'] = detected_port
-                            else:
-                                print("❌ Could not auto-detect oscilloscope COM port.")
-                self.apply_new_config_format(config)
-                return config
-            elif os.path.exists(old_config_file):
-                with open(old_config_file, 'r') as f:
-                    config = json.load(f)
-                print(f"Configuration loaded from {old_config_file}")
-                # Auto-detect COM port if not set or not available
-                com_port = config.get('com_port', '')
-                available_ports = [p.device for p in serial.tools.list_ports.comports()]
-                if not com_port or com_port not in available_ports:
-                    detected_port = self.auto_detect_oscilloscope_port()
-                    if detected_port:
-                        print(f"🔎 Auto-detected oscilloscope COM port: {detected_port}")
-                        config['com_port'] = detected_port
-                    else:
-                        print("❌ Could not auto-detect oscilloscope COM port.")
-                self.apply_old_config_format(config)
-                return config
-            else:
-                print("No configuration file found, using defaults")
-                self.apply_default_config()
-                return None
+            # Use the centralized config manager
+            from config_manager import OscilloscopeConfigManager
+            self.config_manager = OscilloscopeConfigManager()
+            config = self.config_manager.get_config()
+            
+            print(f"✅ Configuration loaded using centralized config manager")
+            
+            # Auto-detect COM ports for channels that need it
+            self._auto_detect_com_ports(config)
+            
+            # Apply the configuration
+            self.apply_unified_config(config)
+            return config
+            
         except Exception as e:
-            print(f"Error loading configuration: {e}")
+            print(f"❌ Error loading configuration: {e}")
             self.apply_default_config()
             return None
             
-    def apply_new_config_format(self, config):
-        """Apply new connect_config.json format with channel-specific configurations."""
+    def _auto_detect_com_ports(self, config):
+        """Auto-detect COM ports for channels that need them."""
+        try:
+            channels_config = config.get("channels", {})
+            available_ports = [p.device for p in serial.tools.list_ports.comports()]
+            
+            for ch_key, ch_cfg in channels_config.items():
+                if ch_cfg.get('source_type') == 'COMPort':
+                    com_port = ch_cfg.get('com_port', '')
+                    if not com_port or com_port not in available_ports:
+                        detected_port = self.auto_detect_oscilloscope_port()
+                        if detected_port:
+                            print(f"🔎 Auto-detected oscilloscope COM port: {detected_port}")
+                            ch_cfg['com_port'] = detected_port
+                            # Update the config manager
+                            if hasattr(self, 'config_manager'):
+                                self.config_manager.update_channel(int(ch_key.split('_')[1]), ch_cfg)
+                        else:
+                            print("❌ Could not auto-detect oscilloscope COM port.")
+                            
+        except Exception as e:
+            print(f"❌ Error auto-detecting COM ports: {e}")
+            
+    def apply_unified_config(self, config):
+        """Apply unified configuration using centralized config manager."""
         try:
             channels_config = config.get("channels", {})
             
@@ -399,7 +395,7 @@ class OSCILOSCOPEV3_Backend(QObject):
                         "source_type": channel_config.get("source_type", "Unassigned"),
                         "com_port": channel_config.get("com_port", None),
                         "file_path": channel_config.get("file_path", ""),
-                        "sampling_rate": int(channel_config.get("sampling_rate", "9000")),
+                        "sampling_rate": int(channel_config.get("sampling_rate", 9000)),
                         "bit_depth": self.map_bit_depth(channel_config.get("bit_depth", "int8")),
                         "data_format": self.map_data_format(channel_config.get("data_format", "Offset Binary")),
                         "endianness": channel_config.get("endianness", "Little Endian"),
@@ -409,42 +405,15 @@ class OSCILOSCOPEV3_Backend(QObject):
                     # Update main channel enabled state
                     self.channel_enabled[ch] = self.channel_configs[ch]["enabled"]
                     
-                    print(f"CH{ch+1}: {self.channel_configs[ch]['source_type']} - "
+                    print(f"✅ CH{ch+1}: {self.channel_configs[ch]['source_type']} - "
                           f"{'Enabled' if self.channel_configs[ch]['enabled'] else 'Disabled'}")
             
             # Initialize data sources for all channels
             self._initialize_data_sources()
                 
-            print("New configuration format applied successfully")
+            print("✅ Unified configuration applied successfully")
         except Exception as e:
-            print(f"Error applying new configuration format: {e}")
-            
-    def apply_old_config_format(self, config):
-        """Apply old oscilloscope_config.json format."""
-        try:
-            # Set sampling rate
-            self.sampling_rate = int(config.get("sampling_rate", "9000"))
-            
-            # Set bit depth
-            self.bit_depth = config.get("bit_depth", "8-bit")
-            
-            # Set data format
-            self.data_format = config.get("data_format", "Offset Binary")
-            
-            # Set endianness
-            self.endianness = config.get("endianness", "Little Endian")
-            
-            # Try to connect to COM port if specified
-            com_port = config.get("com_port", "COM PORT NOT SELECTED")
-            self.configured_port = com_port
-            if com_port != "COM PORT NOT SELECTED":
-                self.connect_to_port(com_port)
-            else:
-                self.serial_port = None
-                
-            print("Old configuration format applied successfully")
-        except Exception as e:
-            print(f"Error applying old configuration format: {e}")
+            print(f"❌ Error applying unified configuration: {e}")
             
     def apply_default_config(self):
         """Apply default configuration settings."""
@@ -859,6 +828,99 @@ class OSCILOSCOPEV3_Backend(QObject):
             print(f"Frequency calculation error: {e}")
             return 0.0
             
+    def calculate_measurements(self, data, channel_idx=0):
+        """Calculate comprehensive measurements for a channel."""
+        try:
+            if data is None or len(data) == 0:
+                return {
+                    'vmax': 0.0, 'vmin': 0.0, 'vpp': 0.0, 'vrms': 0.0,
+                    'vavg': 0.0, 'frequency': 0.0, 'period': 0.0,
+                    'duty_cycle': 0.0, 'rise_time': 0.0, 'fall_time': 0.0
+                }
+            
+            # Convert to numpy array if needed
+            if not isinstance(data, np.ndarray):
+                data = np.array(data)
+            
+            # Basic voltage measurements
+            vmax = np.max(data)
+            vmin = np.min(data)
+            vpp = vmax - vmin
+            vrms = np.sqrt(np.mean(np.square(data)))
+            vavg = np.mean(data)
+            
+            # Frequency calculation
+            frequency = self.calculate_frequency(data)
+            period = 1.0 / frequency if frequency > 0 else 0.0
+            
+            # Duty cycle calculation (simplified)
+            threshold = (vmax + vmin) / 2
+            above_threshold = np.sum(data > threshold)
+            duty_cycle = (above_threshold / len(data)) * 100 if len(data) > 0 else 0.0
+            
+            # Rise and fall time calculation (simplified)
+            rise_time = 0.0
+            fall_time = 0.0
+            
+            # Find first crossing of 10% and 90% thresholds
+            v10 = vmin + 0.1 * vpp
+            v90 = vmin + 0.9 * vpp
+            
+            # Find rise time (10% to 90%)
+            rise_indices = np.where((data[:-1] <= v10) & (data[1:] >= v10))[0]
+            fall_indices = np.where((data[:-1] >= v90) & (data[1:] <= v90))[0]
+            
+            if len(rise_indices) > 0 and len(fall_indices) > 0:
+                # Use first complete cycle
+                rise_start = rise_indices[0]
+                fall_start = fall_indices[0]
+                
+                if fall_start > rise_start:
+                    # Find 90% crossing after rise
+                    fall_90_indices = np.where((data[rise_start:fall_start] <= v90) & 
+                                              (data[rise_start+1:fall_start+1] >= v90))[0]
+                    if len(fall_90_indices) > 0:
+                        rise_time = (fall_90_indices[0] + rise_start) / self.sampling_rate
+            
+            return {
+                'vmax': vmax, 'vmin': vmin, 'vpp': vpp, 'vrms': vrms,
+                'vavg': vavg, 'frequency': frequency, 'period': period,
+                'duty_cycle': duty_cycle, 'rise_time': rise_time, 'fall_time': fall_time
+            }
+            
+        except Exception as e:
+            print(f"Error calculating measurements: {e}")
+            return {
+                'vmax': 0.0, 'vmin': 0.0, 'vpp': 0.0, 'vrms': 0.0,
+                'vavg': 0.0, 'frequency': 0.0, 'period': 0.0,
+                'duty_cycle': 0.0, 'rise_time': 0.0, 'fall_time': 0.0
+            }
+            
+    def calculate_math_measurements(self):
+        """Calculate measurements for math channel."""
+        if not self.math_enabled or not hasattr(self, 'math_result') or self.math_result is None:
+            return {
+                'vmax': 0.0, 'vmin': 0.0, 'vpp': 0.0, 'vrms': 0.0,
+                'vavg': 0.0, 'frequency': 0.0, 'period': 0.0
+            }
+        
+        return self.calculate_measurements(self.math_result)
+            
+    def get_all_measurements(self):
+        """Get measurements for all enabled channels and math channel."""
+        measurements = {}
+        
+        # Channel measurements
+        for i in range(self.num_channels):
+            if self.channel_enabled[i]:
+                measurements[f'ch{i+1}'] = self.calculate_measurements(self.plot_data[i], i)
+        
+        # Math channel measurements
+        if self.math_enabled:
+            measurements['math'] = self.calculate_math_measurements()
+        
+        return measurements
+            
     def update_math(self):
         """Update math channel calculation."""
         if not self.math_enabled:
@@ -1045,6 +1107,55 @@ class OSCILOSCOPEV3_Backend(QObject):
             self.math_source1 = source1
         if source2 is not None:
             self.math_source2 = source2
+            
+    def set_math_position(self, position_value):
+        """Set math channel vertical position offset."""
+        self.math_position = position_value
+        # Recalculate math if enabled
+        if self.math_enabled:
+            self.update_math()
+            
+    def execute_math_operation(self, operation, ch1_data, ch2_data):
+        """Execute math operation between two channel datasets."""
+        try:
+            if not ch1_data or not ch2_data:
+                return []
+                
+            # Extract voltage values from (time, voltage) tuples
+            ch1_voltages = [v for _, v in ch1_data]
+            ch2_voltages = [v for _, v in ch2_data]
+            
+            # Ensure same length
+            min_length = min(len(ch1_voltages), len(ch2_voltages))
+            ch1_voltages = ch1_voltages[:min_length]
+            ch2_voltages = ch2_voltages[:min_length]
+            
+            # Convert to numpy arrays for efficient operations
+            ch1_array = np.array(ch1_voltages)
+            ch2_array = np.array(ch2_voltages)
+            
+            # Perform math operation
+            if operation == '+':
+                result_voltages = ch1_array + ch2_array
+            elif operation == '-':
+                result_voltages = ch1_array - ch2_array
+            elif operation == '*':
+                result_voltages = ch1_array * ch2_array
+            elif operation == '/':
+                # Avoid division by zero
+                result_voltages = np.divide(ch1_array, ch2_array, out=np.zeros_like(ch1_array), where=ch2_array!=0)
+            else:
+                return []
+            
+            # Create time-voltage pairs
+            time_base = np.linspace(0, len(result_voltages) / 9000, len(result_voltages))
+            result_data = list(zip(time_base, result_voltages))
+            
+            return result_data
+            
+        except Exception as e:
+            print(f"Error in math operation: {e}")
+            return []
             
     def set_channel_vdiv(self, channel_idx, vdiv_index):
         """Set voltage division for a channel."""
