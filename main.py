@@ -776,13 +776,13 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         trigger_layout.addWidget(trigger_header)
         
         # Trigger knob
-        self.trigger_knob = AbletonKnob(size=45, min_val=0, max_val=100, initial_val=50,
-                                      label="Trigger", unit="%")
+        self.trigger_knob = BipolarKnob(size=45, min_val=-2.5, max_val=2.5, initial_val=0,
+                                      label="Level", unit= "V")
         self.trigger_knob.valueChanged.connect(self.onTriggerChanged)
         trigger_layout.addWidget(self.trigger_knob, 0, Qt.AlignCenter)
         
         # Trigger value display
-        self.trigger_value_label = QLabel("Trigger: 50.0%")
+        self.trigger_value_label = QLabel("Level: 0.00 V")
         trigger_value_font_size = dpi_manager.scale_font_size(10)
         self.trigger_value_label.setStyleSheet(f"""
             QLabel {{
@@ -798,7 +798,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             }}
         """)
         self.trigger_value_label.setAlignment(Qt.AlignCenter)
-        trigger_layout.addWidget(self.trigger_value_label)
+        trigger_layout.addWidget(self.trigger_value_label, 0, Qt.AlignCenter)
         
         # Channel controls with reduced spacing
         dropdown_spacing = dpi_manager.get_scaled_spacing(6)
@@ -868,7 +868,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         dropdowns_layout.addWidget(self.edge_combo)
         
         self.mode_combo = QComboBox()
-        self.mode_combo.addItems(["Normal", "Auto", "Single"])
+        self.mode_combo.addItems(["Normal", "Auto"])
         self.mode_combo.setStyleSheet(self.channel_combo.styleSheet())
         self.mode_combo.currentTextChanged.connect(self.onTriggerModeChanged)
         dropdowns_layout.addWidget(self.mode_combo)
@@ -1802,27 +1802,27 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             btn.setChecked(False)  # Start with all channels hidden
             btn.setStyleSheet(f"""
                 QPushButton {{
-                    background: #2A2A2A;
+                background: #2A2A2A;
                     color: {['#00FFFF', '#FFFF00', '#FF00FF', '#00FF00'][i]};
-                    border: 2px solid #000000;
-                    border-radius: {dpi_manager.scale_size(10)}px;
+                border: 2px solid #000000;
+                border-radius: {dpi_manager.scale_size(10)}px;
                     font-family: '{FONTS['medium']}';
                     font-size: {dpi_manager.scale_font_size(13)}px;
                     font-weight: 600;
                     padding: {dpi_manager.scale_size(8)}px;
-                }}
+            }}
                 QPushButton:checked {{
                     background: {['#00FFFF', '#FFFF00', '#FF00FF', '#00FF00'][i]};
                     color: #2A2A2A;
                     border: 2px solid #000000;
-                }}
-            """)
+            }}
+        """)
             btn.toggled.connect(lambda checked, ch=i: self.scope_display.setChannelEnabled(ch, checked))
             channel_buttons_layout.addWidget(btn)
             self.channel_toggle_buttons.append(btn)
-
+        
         main_container.addWidget(channel_buttons_widget)
-
+        
         # On startup, ensure all channels are hidden in the plot
         for ch in range(4):
             self.scope_display.setChannelEnabled(ch, False)
@@ -2061,50 +2061,31 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         
     def onTriggerChanged(self, value):
         """Handle trigger level change with backend integration"""
-        # Get current channel index for trigger
+        self.trigger_value_label.setText(f"Level: {value:.3f} V")
         current_channel_idx = self.getSelectedChannelIndex()
-        
-        # Update trigger level using backend trigger system
         if hasattr(self, 'backend_manager') and self.backend_manager:
-            # Convert percentage to voltage based on channel V/div
             vdiv = self.backend_manager.channel_vdiv[current_channel_idx] if current_channel_idx < len(self.backend_manager.channel_vdiv) else 1.0
-            voltage = (value / 100.0) * (vdiv * 4)  # Allow trigger within ±4 divisions
-            
-            self.backend_manager.set_global_trigger(
-                enabled=True,
-                channel=current_channel_idx,
-                level=voltage
-            )
-            
-            # Format trigger level display with appropriate units
+            voltage = value
+            self.backend_manager.set_trigger_channel(current_channel_idx)
+            self.backend_manager.set_trigger_level(value)
             if vdiv < 1:
                 trigger_str = f"{voltage*1000:.1f} mV"
             else:
                 trigger_str = f"{voltage:.3f} V"
-            
             print(f"✅ TRIGGER: Level set to {trigger_str} for CH{current_channel_idx+1}")
         else:
             print("⚠️ TRIGGER: Backend manager not available")
-        
-        # Update the value display
-        self.trigger_value_label.setText(f"Trigger: {value:.1f}%")
-        
-        # Batch the terminal update
+        self.trigger_value_label.setText(f"Trigger: {voltage:.3f}V")
         self.batchUpdate('terminal', value)
         
     def onTriggerEdgeChanged(self, edge_text):
         """Handle trigger edge selection change"""
-        # Convert UI text to backend format
         edge = "Rising" if "Rising" in edge_text else "Falling"
-        
-        # Update trigger edge using backend trigger system
         if hasattr(self, 'backend_manager') and self.backend_manager:
-            self.backend_manager.set_global_trigger(edge=edge)
+            self.backend_manager.set_trigger_edge(edge)
             print(f"✅ TRIGGER: Edge set to {edge}")
         else:
             print("⚠️ TRIGGER: Backend manager not available")
-        
-        # Batch the terminal update
         self.batchUpdate('terminal', edge_text)
         
     def onTriggerModeChanged(self, mode_text):
@@ -2177,25 +2158,15 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
     def onChannelChanged(self, channel):
         """Handle channel selection changes"""
         print(f"Channel changed to: {channel}")
-        
-        # Update channel enable states based on selection
         channel_idx = self.getSelectedChannelIndex()
-        
-        # Enable selected channel, optionally disable others for single-channel mode
         for i in range(4):
             self.scope_display.setChannelEnabled(i, i == channel_idx)
-            
-        # Set trigger source to selected channel
         if hasattr(self, 'backend_manager') and self.backend_manager:
-            self.backend_manager.set_global_trigger(channel=channel_idx)
+            self.backend_manager.set_trigger_channel(channel_idx)
             print(f"✅ TRIGGER: Source set to CH{channel_idx+1}")
         else:
             print("⚠️ TRIGGER: Backend manager not available")
-        
-        # Update time division knob to reflect selected channel's time division
         self.updateTimeDivisionForSelectedChannel()
-            
-        # Update terminal display to reflect channel change
         self.updateTerminalDisplay()
         
     def updateTimeDivisionForSelectedChannel(self):
@@ -2306,9 +2277,9 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             elif command == "singlechannel":
                 self.enableMultiChannelView(enable_all=False)
                 print("Single-channel view enabled")
-        elif command == "trigger enable":
-            if hasattr(self, 'backend_manager') and self.backend_manager:
-                self.backend_manager.set_global_trigger(enabled=True)
+            elif command == "trigger enable":
+                if hasattr(self, 'backend_manager') and self.backend_manager:
+                 self.backend_manager.set_global_trigger(enabled=True)
                 print("✅ Global trigger enabled")
             else:
                 print("⚠️ Backend manager not available")
@@ -3092,7 +3063,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         ultra_thread_manager.start_all_threads()
         # Ensure NIT updater is running
         if not hasattr(self, 'measurement_timer') or not self.measurement_timer.isActive():
-            self.setupRealTimeMeasurements()
+             self.setupRealTimeMeasurements()
         print("Ultra-Threading System initialized: 8 threads active for professional-grade performance")
     
     def onRealTimeNITUpdate(self, measurement_data):
@@ -3126,7 +3097,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         """Setup real-time measurement generation for NIT thread"""
         if not hasattr(self, 'measurement_timer'):
             self.measurement_timer = QTimer()
-        self.measurement_timer.timeout.connect(self.generateMeasurementData)
+            self.measurement_timer.timeout.connect(self.generateMeasurementData)
         if not self.measurement_timer.isActive():
             self.measurement_timer.start(16)  # 60 FPS measurement generation
         print("Measurement timer started for NIT updates")
@@ -4120,7 +4091,7 @@ RUN:      {run_state}"""
         self.scope_display.setChannelYPosition(ch, y_offset)
         # Remove value label update
         self.scope_display.update()
-
+    
 
 def main():
     """Main function to run the oscilloscope application"""

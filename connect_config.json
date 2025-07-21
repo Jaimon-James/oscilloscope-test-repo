@@ -16,7 +16,7 @@
             "source_type": "COMPort",
             "com_port": "COM3",
             "file_path": "C:/my folder/Oscilloscope/Main Oscilloscope/Oscilloscope Project/square_wave.bin",
-            "sampling_rate": "8000",
+            "sampling_rate": "9000",
             "bit_depth": "int16",
             "data_format": "2's Complement",
             "endianness": "Big Endian",
@@ -48,7 +48,7 @@
     },
     "backend_status": {
         "is_active": true,
-        "last_activation": 1752815758.211989,
+        "last_activation": 1753088996.601233,
         "activation_source": "configuration_dialog"
     },
     "display_settings": {

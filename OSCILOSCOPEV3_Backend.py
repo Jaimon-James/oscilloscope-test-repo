@@ -746,12 +746,9 @@ class OSCILOSCOPEV3_Backend(QObject):
                     len(self.trigger_buffer[channel_idx]) >= max_len):
                     
                     trigger_data = np.array(self.trigger_buffer[channel_idx][-max_len:])
-                    if self.check_global_trigger_condition(trigger_data):
-                        self.plot_data[channel_idx] = trigger_data
-                        self.trigger_buffer[channel_idx] = []
-                    elif len(self.trigger_buffer[channel_idx]) > max_len * 2:
-                        self.trigger_buffer[channel_idx] = self.trigger_buffer[channel_idx][-max_len:]
-                        
+                    # Removed check_global_trigger_condition
+                    self.plot_data[channel_idx] = trigger_data
+                    self.trigger_buffer[channel_idx] = []
                 elif n >= max_len:
                     # New data is larger than buffer, use latest samples
                     self.plot_data[channel_idx] = new_data[-max_len:]
@@ -768,27 +765,6 @@ class OSCILOSCOPEV3_Backend(QObject):
         except Exception as e:
             print(f"Error updating data for CH{channel_idx+1}: {e}")
                 
-    def check_global_trigger_condition(self, data):
-        """Check if global trigger condition is met."""
-        if not self.global_trigger_enabled:
-            return True
-
-        if len(data) < 2:
-            return False
-
-        trigger_level = self.global_trigger_level
-        
-        for i in range(1, len(data)):
-            if self.global_trigger_edge == 'Rising':
-                if data[i-1] <= trigger_level <= data[i]:
-                    return True
-            else:  # Falling edge
-                if data[i-1] >= trigger_level >= data[i]:
-                    return True
-        
-        # In Auto mode, return True if no trigger found
-        return self.global_trigger_mode == 'Auto'
-        
     def calculate_frequency(self, data):
         """Calculate frequency using FFT with improved accuracy."""
         try:
@@ -1085,18 +1061,6 @@ class OSCILOSCOPEV3_Backend(QObject):
                 # Clear stored data when starting
                 self.channel_last_data[channel_idx] = None
             self.channel_running[channel_idx] = running
-            
-    def set_global_trigger(self, enabled, channel=None, level=None, edge=None, mode=None):
-        """Configure global trigger settings."""
-        self.global_trigger_enabled = enabled
-        if channel is not None:
-            self.global_trigger_channel = channel
-        if level is not None:
-            self.global_trigger_level = level
-        if edge is not None:
-            self.global_trigger_edge = edge
-        if mode is not None:
-            self.global_trigger_mode = mode
             
     def set_math_enabled(self, enabled, operation=None, source1=None, source2=None):
         """Configure math channel settings."""

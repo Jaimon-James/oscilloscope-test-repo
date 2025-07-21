@@ -32,46 +32,33 @@ from utils import dpi_manager, FONTS
 
 
 class TriangleControlPanel(QWidget):
-    """Triangle popup control panel for channel visibility and cursor controls"""
+    """Triangle popup control panel for cursor controls (auto-scroll removed)"""
     
     # Signals for control changes
-    channelToggled = pyqtSignal(int, bool)  # channel, enabled
     cursorToggled = pyqtSignal(int, str, bool)   # channel, cursor_type, enabled
-    scrollingToggled = pyqtSignal(bool)     # auto_scrolling_enabled
     
     def __init__(self, parent=None):
         super().__init__(parent)
         self.parent_display = parent
         self.is_expanded = False
         
-        # Panel dimensions - SIGNIFICANTLY INCREASED for maximum usability
+        # Panel dimensions
         self.triangle_size = 30
-        self.panel_width = 320  # Increased from 280px (60% larger than original)
-        self.panel_height = 600  # Increased height to accommodate all channel cursors
+        self.panel_width = 320
+        self.panel_height = 400
         
         # Setup widget properties
         self.setFixedSize(self.triangle_size, self.triangle_size)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         
-        # Control states
-        self.channel_states = [True, True, True, True]  # CH1-CH4
-        
         # Individual channel cursor states - X and Y cursors for each channel
         self.cursor_states = {
-            # Channel 1 cursors
             'CH1_X': False, 'CH1_Y': False,
-            # Channel 2 cursors  
             'CH2_X': False, 'CH2_Y': False,
-            # Channel 3 cursors
             'CH3_X': False, 'CH3_Y': False,
-            # Channel 4 cursors
             'CH4_X': False, 'CH4_Y': False,
-            # FFT cursors (global)
             'FFT_X': False, 'FFT_Y': False
         }
-        
-        # Scrolling control state
-        self.scrolling_enabled = True  # Auto-scrolling enabled by default
         
         # Setup animation
         self.animation = QPropertyAnimation(self, b"geometry")
@@ -89,15 +76,12 @@ class TriangleControlPanel(QWidget):
         self._updatePositions()
     
     def _createExpandedPanel(self):
-        """Create the expanded control panel"""
+        """Create the expanded control panel (without auto-scroll checkbox)"""
         self.expanded_panel = QFrame(self.parent_display)
         self.expanded_panel.setFixedSize(self.panel_width, self.panel_height)
         self.expanded_panel.hide()
         
-        # Debug: Print panel dimensions
         print(f"🔧 TRIANGLE PANEL: Creating expanded panel with size {self.panel_width}x{self.panel_height}")
-        
-        # Panel styling - NO BORDERS AT ALL
         self.expanded_panel.setStyleSheet("""
             QFrame {
                 background: #4A4A4A;
@@ -107,62 +91,11 @@ class TriangleControlPanel(QWidget):
         """)
         
         layout = QVBoxLayout(self.expanded_panel)
-        layout.setContentsMargins(25, 25, 25, 25)  # Maximum margins for generous spacing
-        layout.setSpacing(20)  # Increased spacing between sections
-        
-        # Channel visibility section
-        channel_frame = QFrame()
-        channel_frame.setStyleSheet("QFrame { background: transparent; }")
-        channel_layout = QGridLayout(channel_frame)
-        channel_layout.setSpacing(15)  # Increased spacing between controls
-        channel_layout.setContentsMargins(0, 15, 0, 15)  # Much larger margins
-        channel_layout.setVerticalSpacing(15)  # Add extra vertical spacing between rows
-        
-        # Channel toggles with colors
-        self.channel_checkboxes = []
-        channel_colors = ['cyan', 'yellow', 'magenta', 'lime']
-        
-        for i in range(4):
-            checkbox = QCheckBox(f"CH{i+1}")
-            checkbox.setChecked(self.channel_states[i])
-            checkbox.setStyleSheet(f"""
-                QCheckBox {{
-                    color: {channel_colors[i]};
-                    font-size: 12px;
-                    font-weight: bold;
-                    background: transparent;
-                    padding: 8px;
-                }}
-                QCheckBox::indicator {{
-                    width: 16px;
-                    height: 16px;
-                    border-radius: 3px;
-                    border: 2px solid {channel_colors[i]};
-                }}
-                QCheckBox::indicator:checked {{
-                    background-color: {channel_colors[i]};
-                    border: 2px solid {channel_colors[i]};
-                }}
-                QCheckBox::indicator:unchecked {{
-                    background-color: #2A2A2A;
-                    border: 2px solid {channel_colors[i]};
-                }}
-                QCheckBox::indicator:hover {{
-                    background-color: rgba(255, 255, 255, 0.15);
-                    border: 2px solid white;
-                }}
-            """) 
-            checkbox.toggled.connect(lambda checked, ch=i: self._onChannelToggled(ch, checked))
-            self.channel_checkboxes.append(checkbox)
-            
-            row = i // 2
-            col = i % 2
-            channel_layout.addWidget(checkbox, row, col)
-        
-        layout.addWidget(channel_frame)
+        layout.setContentsMargins(25, 25, 25, 25)
+        layout.setSpacing(20)
         
         # --- Cursor Toggles Section (X1, Y1, X2, Y2, FFT X, FFT Y) ---
-        layout.addSpacing(10)  # Spacing between sections
+        layout.addSpacing(10)
         cursor_frame = QFrame()
         cursor_frame.setStyleSheet("QFrame { background: transparent; }")
         cursor_layout = QVBoxLayout(cursor_frame)
@@ -227,45 +160,6 @@ class TriangleControlPanel(QWidget):
         cursor_layout.addWidget(fft_y_checkbox)
         
         layout.addWidget(cursor_frame)
-        
-        # Scrolling control section
-        layout.addSpacing(10)  # Spacing between sections
-        scrolling_frame = QFrame()
-        scrolling_frame.setStyleSheet("QFrame { background: transparent; }")
-        scrolling_layout = QVBoxLayout(scrolling_frame)
-        scrolling_layout.setSpacing(10)
-        scrolling_layout.setContentsMargins(0, 10, 0, 10)
-        
-        # Auto-scrolling toggle
-        self.scrolling_checkbox = QCheckBox("Auto-Scroll")
-        self.scrolling_checkbox.setChecked(self.scrolling_enabled)
-        self.scrolling_checkbox.setStyleSheet("""
-            QCheckBox {
-                color: rgba(255, 165, 0, 0.9);
-                font-size: 12px;
-                font-weight: bold;
-                background: transparent;
-                padding: 8px;
-            }
-            QCheckBox::indicator {
-                width: 16px;
-                height: 16px;
-                border-radius: 3px;
-                border: 2px solid rgba(255, 165, 0, 0.7);
-            }
-            QCheckBox::indicator:checked {
-                background-color: rgba(255, 165, 0, 0.9);
-                border: 2px solid rgba(255, 165, 0, 0.9);
-            }
-            QCheckBox::indicator:unchecked {
-                background-color: #2A2A2A;
-                border: 2px solid rgba(255, 165, 0, 0.7);
-            }
-        """)
-        self.scrolling_checkbox.toggled.connect(self._onScrollingToggled)
-        scrolling_layout.addWidget(self.scrolling_checkbox)
-        
-        layout.addWidget(scrolling_frame)
         
         # Add stretch to push everything to top
         layout.addStretch()
@@ -339,25 +233,12 @@ class TriangleControlPanel(QWidget):
         """Handle animation completion"""
         pass
     
-    def _onChannelToggled(self, channel, checked):
-        """Handle channel visibility toggle"""
-        print(f"🔺 TRIANGLE: Channel {channel} toggled to {checked}")
-        self.channel_states[channel] = checked
-        self.channelToggled.emit(channel, checked)
-    
-    
     def _onCursorToggled(self, channel, cursor_type, checked):
         """Handle cursor toggle for X1, Y1, X2, Y2, FFT_X, FFT_Y"""
-        # Map the checkbox to the correct cursor key
         cursor_key = cursor_type
         self.cursor_states[cursor_key] = checked
         self.cursorToggled.emit(channel, cursor_type, checked)
         print(f"Cursor {cursor_key} {'enabled' if checked else 'disabled'}")
-    
-    def _onScrollingToggled(self, checked):
-        """Handle scrolling toggle"""
-        self.scrolling_enabled = checked
-        self.scrollingToggled.emit(checked)
     
     def updatePosition(self):
         """Update position when parent resizes"""
@@ -721,9 +602,8 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         self.triangle_control_panel.show()
         
         # Connect triangle control panel signals
-        self.triangle_control_panel.channelToggled.connect(self.setChannelEnabled)
         self.triangle_control_panel.cursorToggled.connect(self._onTriangleCursorToggled)
-        self.triangle_control_panel.scrollingToggled.connect(self.setAutoScrollEnabled)
+        # self.triangle_control_panel.scrollingToggled.connect(self.setAutoScrollEnabled) # REMOVE
     
     def setupPyQtGraphConfig(self):
         """OPTIMIZED: Configure PyQtGraph for maximum performance"""
