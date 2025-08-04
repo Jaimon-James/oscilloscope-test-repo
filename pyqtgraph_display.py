@@ -1324,9 +1324,9 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             channel_data = self.data_buffers[ch]
             if channel_data is None:
                 # CRITICAL FIX: Use animated data for file sources in FFT too
-                source_type = 'demo'
+                source_type = 'None'
                 if hasattr(self.data_source_manager, 'channel_sources'):
-                    source_type = self.data_source_manager.channel_sources.get(ch, {}).get('type', 'demo')
+                    source_type = self.data_source_manager.channel_sources.get(ch, {}).get('type', 'None')
                 
                 if source_type == 'file':
                     channel_data = self.data_source_manager.get_animated_channel_data(ch, 500)
@@ -1369,16 +1369,8 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         if self.fft_enabled and hasattr(self, 'fft_panel'):
             self.fft_panel.updateFFTData(self.fft_data)
     
-    def toggleFFT(self):
-        """Toggle FFT analysis display (legacy method for compatibility)"""
-        # FFT toggling is now handled by triangle control panel
-        # This method is kept for compatibility but functionality moved to _onTriangleFFTToggled
-        pass
     
-    def toggleCursors(self):
-        """Toggle cursor visibility (legacy method for compatibility)"""
-        # This method is now handled by the triangle control panel
-        pass
+    
     
     def setCursorVisibility(self, visible):
         """Set cursor visibility for all cursors"""
@@ -1544,13 +1536,7 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             'primary_frequency': primary_freq
         }
     
-    def _onTriangleFFTToggled(self, enabled):
-        """Handle FFT toggle from triangle control panel"""
-        self.fft_enabled = enabled
-        if enabled:
-            self.fft_panel.show_panel()
-        else:
-            self.fft_panel.hide_panel()
+    
     
     def _onTriangleCursorToggled(self, channel, cursor_type, enabled):
         """Handle cursor toggle from triangle control panel for X1, Y1, X2, Y2, FFT_X, FFT_Y"""
@@ -1562,59 +1548,4 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         if hasattr(self, 'setCursorVisibility'):
             self.setCursorVisibility(channel, cursor_type.lower(), enabled)
     
-    # ===== TIMER CONTROL METHODS FOR RUN/STOP COMPATIBILITY =====
     
-    def startAcquisition(self):
-        """Start data acquisition - improved Run/Stop compatibility"""
-        if not self.data_timer.isActive():
-            self.data_timer.start(100)  # 10 FPS
-            print("🟢 STARTED: PyQtGraph data acquisition timer")
-            return True
-        else:
-            print("🟢 ALREADY RUNNING: PyQtGraph data acquisition")
-            return False
-    
-    def stopAcquisition(self):
-        """Stop data acquisition - improved Run/Stop compatibility"""
-        if self.data_timer.isActive():
-            self.data_timer.stop()
-            print("🔴 STOPPED: PyQtGraph data acquisition timer")
-            return True
-        else:
-            print("🔴 ALREADY STOPPED: PyQtGraph data acquisition")
-            return False
-    
-    def isAcquisitionRunning(self):
-        """Check if data acquisition is running"""
-        return self.data_timer.isActive()
-    
-    def enableBackendData(self, data_source_manager=None):
-        """Enable backend data integration - compatibility method"""
-        print("🔧 BACKEND DATA: Integration enabled for PyQtGraph display")
-        
-        # Set the data source manager if provided
-        if data_source_manager:
-            self.data_source_manager = data_source_manager
-            print(f"🔧 BACKEND: Data source manager connected: {type(data_source_manager).__name__}")
-        
-        # Enable backend data mode
-        self.backend_enabled = True
-        
-        # Ensure data acquisition is running
-        if not self.isAcquisitionRunning():
-            self.startAcquisition()
-    
-    def disableBackendData(self):
-        """Disable backend data integration - compatibility method"""
-        print("🔧 BACKEND DATA: Integration disabled for PyQtGraph display")
-        # This could optionally stop data acquisition, but we'll leave it running
-        # for continuous display updates
-    
-    # Alias methods for backward compatibility with main.py timer access patterns
-    def start_timer(self):
-        """Alias for startAcquisition"""
-        return self.startAcquisition()
-    
-    def stop_timer(self):
-        """Alias for stopAcquisition"""
-        return self.stopAcquisition()

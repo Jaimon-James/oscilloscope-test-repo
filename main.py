@@ -10,12 +10,9 @@ import time
 import datetime
 import numpy as np
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
-                             QHBoxLayout, QGridLayout, QLabel, QComboBox, QPushButton,
-                             QFrame, QSizePolicy, QSlider, QScrollArea, QRadioButton, QButtonGroup, QMenu, QLineEdit,
-                             QDialog, QTabWidget, QDialogButtonBox)
-from PyQt5.QtCore import Qt, QTimer, pyqtSignal, QSize, QRect, QPoint
-from PyQt5.QtGui import (QPainter, QPen, QBrush, QColor, QFont, QPixmap, 
-                         QPainterPath, QLinearGradient, QRadialGradient, QGuiApplication, QFontDatabase)
+                             QHBoxLayout,QLabel, QComboBox, QPushButton, QSizePolicy,QScrollArea,QShortcut)
+from PyQt5.QtCore import Qt, QTimer
+from PyQt5.QtGui import (QGuiApplication,QKeySequence)
 
 # Import helper for channel UI state management
 
@@ -57,7 +54,7 @@ from utils import dpi_manager, FONTS, load_fonts, initialize_fonts
 from widgets import (ResponsiveRotaryKnob, ResponsiveXYPad, ResponsiveControlSection, 
                      ResponsiveMeasurementDisplay, BipolarKnob, BipolarControlWidget, 
                      ResponsiveStyledButton, KnobWithControlsWidget)
-from display import ResponsiveOscilloscopeDisplay, ultra_thread_manager
+from display import ResponsiveOscilloscopeDisplay
 from pyqtgraph_display import PyQtGraphOscilloscopeDisplay
 
 
@@ -1820,6 +1817,10 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             btn.toggled.connect(lambda checked, ch=i: self.scope_display.setChannelEnabled(ch, checked))
             channel_buttons_layout.addWidget(btn)
             self.channel_toggle_buttons.append(btn)
+           
+           # Add keyboard shortcut (1 -> channel 0, 2 -> channel 1, etc.)
+            shortcut = QShortcut(QKeySequence(str(i + 1)), self)
+            shortcut.activated.connect(lambda ch=i: self.channel_toggle_buttons[ch].click())
         
         main_container.addWidget(channel_buttons_widget)
         
