@@ -6,13 +6,15 @@ Contains the main application window and startup logic.
 import sys
 import os
 import json
-import time
-import datetime
 import numpy as np
-from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
-                             QHBoxLayout,QLabel, QComboBox, QPushButton, QSizePolicy,QScrollArea,QShortcut)
+from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
+                             QHBoxLayout,QLabel, QComboBox, QPushButton, QSizePolicy, QScrollArea, QTextEdit, QShortcut)
 from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtGui import (QGuiApplication,QKeySequence)
+from PyQt5.QtGui import (QGuiApplication, QKeySequence, QIcon)
+
+
+
+
 
 # Import helper for channel UI state management
 
@@ -22,7 +24,7 @@ from ab_knob import AbletonKnob
 
 # Add performance optimization imports
 from PyQt5.QtCore import QTimer
-import time
+
 
 # Performance optimization class for throttling updates
 class UpdateThrottler:
@@ -49,13 +51,16 @@ class UpdateThrottler:
         self.pending_update = False
         self.timer.timeout.disconnect()
 
+
 # Import modular components
 from utils import dpi_manager, FONTS, load_fonts, initialize_fonts
-from widgets import (ResponsiveRotaryKnob, ResponsiveXYPad, ResponsiveControlSection, 
-                     ResponsiveMeasurementDisplay, BipolarKnob, BipolarControlWidget, 
+from widgets import ( BipolarKnob, BipolarControlWidget, 
                      ResponsiveStyledButton, KnobWithControlsWidget)
-from display import ResponsiveOscilloscopeDisplay
+from display import ResponsiveOscilloscopeDisplay, ultra_thread_manager
 from pyqtgraph_display import PyQtGraphOscilloscopeDisplay
+from about_dialog import AboutDialog
+
+
 
 
 class ResponsiveVirtualOscilloscope(QMainWindow):
@@ -63,11 +68,19 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
     
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Virtual Oscilloscope - Ableton Style (DPI-Aware)")
+        self.setWindowTitle("Keltron Virtual Oscilloscope")
+
+        # Set custom window icon
+        self.setupWindowIcon()
+        
         
         # CRITICAL: Initialize fonts first
         initialize_fonts()
         print("DEBUG: Application initialized with fonts")
+        
+        
+    
+
         
         # Ultra-aggressive performance optimization: Initialize ultra-fast throttlers
         self.terminal_throttler = UpdateThrottler(200)  # Update terminal max 5 times/sec
@@ -79,14 +92,12 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         self.update_batch = {}  # Batch multiple changes
         
         # Application state
-        self.is_running = False  # Track run/stop state
+        self.is_running = True  # Track run/stop state - start in running state since data acquisition starts automatically
         
         
-        # Set responsive initial size based on DPI
-        base_width = dpi_manager.scale_size(1600)
-        base_height = dpi_manager.scale_size(1000)
-        self.setGeometry(50, 50, base_width, base_height)
-        
+        # Set responsive window sizing with automatic resolution detection
+        self.setupResponsiveWindow()
+
         # Enable high DPI awareness
         self.setAttribute(Qt.WA_AcceptTouchEvents)
         
@@ -103,7 +114,11 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         # Initialize OSCILOSCOPEV3 Backend Manager
         from OSCILOSCOPEV3_Backend import OSCILOSCOPEV3_Backend
         self.backend_manager = OSCILOSCOPEV3_Backend()
+        self.trigger_system = self.backend_manager  # Use backend as trigger system
         print("✅ BACKEND: OSCILOSCOPEV3 Backend Manager initialized")
+
+        # Initialize trigger system with default settings
+        self.initializeTriggerSystem()
         
                 
         # Configuration file management - use config manager
@@ -135,8 +150,12 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             'vmin': 0.0,
             'vpp': 0.0,
             'vrms': 0.0,
-            'vavg': 0.0
+            'vavg': 0.0,
+            'amplitude': 0.0
         }
+        
+        # Multi-channel measurements storage
+        self.multi_channel_measurements = {}
         
         # Last frequency string for hysteresis
         self.last_freq_str = "0.0 Hz"
@@ -198,14 +217,6 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         
         file_menu.addSeparator()
         
-        export_action = file_menu.addAction('Export Settings')
-        export_action.triggered.connect(self.exportSettings)
-        
-        import_action = file_menu.addAction('Import Settings')
-        import_action.triggered.connect(self.importSettings)
-        
-        file_menu.addSeparator()
-        
         exit_action = file_menu.addAction('Exit')
         exit_action.setShortcut('Ctrl+Q')
         exit_action.triggered.connect(self.close)
@@ -218,11 +229,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         undo_action.triggered.connect(self.undoLastAction)
         
         edit_menu.addSeparator()
-        
-        copy_measurements_action = edit_menu.addAction('Copy Measurements')
-        copy_measurements_action.setShortcut('Ctrl+C')
-        copy_measurements_action.triggered.connect(self.copyMeasurements)
-        
+
         reset_action = edit_menu.addAction('Reset Settings')
         reset_action.triggered.connect(self.defaultSettings)
         
@@ -230,23 +237,27 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         view_menu = menubar.addMenu('View')
         
         fft_panel_action = view_menu.addAction('Toggle FFT Panel')
-        fft_panel_action.setShortcut('F')
-        fft_panel_action.triggered.connect(self.toggleFFTPanel)
+        fft_panel_action.triggered.connect(self.toggleFFTWindow)
         
         measurements_action = view_menu.addAction('Toggle Measurements')
-        measurements_action.setShortcut('M')
         measurements_action.triggered.connect(self.toggleMeasure)
         
         # Tools Menu
         tools_menu = menubar.addMenu('Tools')
         
         auto_setup_action = tools_menu.addAction('Auto Setup')
-        auto_setup_action.setShortcut('A')
         auto_setup_action.triggered.connect(self.autoSetup)
         
         clear_action = tools_menu.addAction('Clear Display')
         clear_action.setShortcut('Ctrl+L')
         clear_action.triggered.connect(self.clearDisplay)
+
+        # Help Menu
+        help_menu = menubar.addMenu('Help')
+
+        about_action = help_menu.addAction('About')
+        about_action.setShortcut('F1')
+        about_action.triggered.connect(self.showAboutDialog)
         
     def loadWaveformFile(self):
         """SIMPLIFIED FILE LOADING: Browse → Load → Plot directly"""
@@ -270,13 +281,6 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
                     # STEP 1: Smart target channel detection (first unassigned channel)
                     target_channel = None
                     for ch in range(4):
-                        # Backend data_source_manager removed - using fallback
-                        # if hasattr(self, 'data_source_manager'):
-                        #     source_type = self.data_source_manager.get_channel_source_type(ch)
-                        #     if source_type == 'unassigned':
-                        #         target_channel = ch
-                        #         break
-                        # Use first channel as fallback
                         target_channel = 0
                         break
                     
@@ -289,12 +293,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
                     
                     # STEP 2: Load file with auto-detected format
                     print(f"📁 LOADING: Auto-detecting format and loading file...")
-                    # Backend data_source_manager removed - to be implemented in new backend
-                    # success = self.data_source_manager.set_channel_source_to_file(
-                    #     target_channel, file_path, 
-                    #     sampling_rate=1000000,  # Default 1MHz - will be auto-detected
-                    #     data_format='int16'     # Default int16 - will be auto-detected
-                    # )
+                    
                     success = False  # Temporary fallback
                     
                     if success:
@@ -357,26 +356,108 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
                 f"Error during file loading:\n{str(e)}\n\nPlease check the file and try again."
             )
     
-    def exportSettings(self):
-        """Export current settings to file"""
-        # Placeholder for export functionality
-        print("Export settings functionality to be implemented")
-        
-    def importSettings(self):
-        """Import settings from file"""  
-        # Placeholder for import functionality
-        print("Import settings functionality to be implemented")
-        
-    def copyMeasurements(self):
-        """Copy current measurements to clipboard"""
-        # Placeholder for copy measurements functionality
-        print("Copy measurements functionality to be implemented")
-        
-    def toggleFFTPanel(self):
-        """Toggle FFT panel visibility via menu"""
-        if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'sliding_fft_panel'):
-            self.scope_display.sliding_fft_panel.toggle()
-        
+
+
+    def setupResponsiveWindow(self):
+        """Setup responsive window sizing based on screen resolution and DPI"""
+        # Get optimal window dimensions
+        optimal_width, optimal_height = dpi_manager.get_optimal_window_size()
+        min_width, min_height = dpi_manager.get_minimum_window_size()
+
+        # Set minimum size to ensure all controls are always visible
+        self.setMinimumSize(min_width, min_height)
+
+        # Set initial size and position
+        self.resize(optimal_width, optimal_height)
+
+        # Center window on screen
+        screen = QGuiApplication.primaryScreen()
+        if screen:
+            screen_geometry = screen.availableGeometry()
+            x = (screen_geometry.width() - optimal_width) // 2
+            y = (screen_geometry.height() - optimal_height) // 2
+            self.move(max(0, x), max(0, y))
+
+        print(f"DEBUG: Responsive Window Setup:")
+        print(f"  Minimum size: {min_width}x{min_height}")
+        print(f"  Initial size: {optimal_width}x{optimal_height}")
+        print(f"  Screen breakpoint: {dpi_manager.get_current_breakpoint()}")
+        print(f"  Compact layout: {dpi_manager.should_use_compact_layout()}")
+        print(f"  Vertical layout: {dpi_manager.should_use_vertical_layout()}")
+
+    def setupWindowIcon(self):
+        """Setup custom window icon with multiple format support and fallback"""
+        try:
+            # List of possible icon files to try (in order of preference)
+            icon_files = [
+                "Keltron-Logo.ico",
+            ]
+
+            # Try to load icon from files
+            icon_loaded = False
+            for icon_file in icon_files:
+                if os.path.exists(icon_file):
+                    try:
+                        icon = QIcon(icon_file)
+                        if not icon.isNull():
+                            self.setWindowIcon(icon)
+                            print(f"✅ Window icon loaded: {icon_file}")
+                            icon_loaded = True
+                            break
+                    
+                    except Exception as e:
+                        print(f"⚠️ Failed to load icon {icon_file}: {e}")
+        except Exception as e:
+            print(f"❌ Window icon setup error: {e}")              
+
+    
+
+    def resizeEvent(self, event):
+        """Handle window resize events to maintain responsive layout"""
+        super().resizeEvent(event)
+
+        # Update layout responsiveness based on new window size
+        new_size = event.size()
+
+        # Check if we need to switch layout modes
+        current_compact = dpi_manager.should_use_compact_layout()
+        current_vertical = dpi_manager.should_use_vertical_layout()
+
+        # Update available space for calculations
+        dpi_manager.available_width = new_size.width()
+        dpi_manager.available_height = new_size.height()
+
+        # Log resize information
+        print(f"DEBUG: Window resized to {new_size.width()}x{new_size.height()}")
+        print(f"  Compact layout needed: {current_compact}")
+        print(f"  Vertical layout needed: {current_vertical}")
+
+        # Trigger layout update if needed
+        self.updateResponsiveLayout()
+
+    def updateResponsiveLayout(self):
+        """Update layout based on current window size and DPI settings"""
+        try:
+            # Update spacing and margins for all layouts
+            responsive_spacing = dpi_manager.get_responsive_spacing()
+            responsive_margins = dpi_manager.get_responsive_margins()
+
+            # Update main container spacing
+            if hasattr(self, 'centralWidget') and self.centralWidget():
+                main_layout = self.centralWidget().layout()
+                if main_layout:
+                    main_layout.setSpacing(responsive_spacing)
+                    main_layout.setContentsMargins(responsive_margins, responsive_margins,
+                                                 responsive_margins, responsive_margins)
+
+            # Force layout update
+            if hasattr(self, 'centralWidget') and self.centralWidget():
+                self.centralWidget().updateGeometry()
+                self.centralWidget().update()
+
+        except Exception as e:
+            print(f"DEBUG: Error updating responsive layout: {e}")
+
     def setupUI(self):
         """Setup the DPI-aware user interface"""
         # Create menu bar for cross-platform compatibility
@@ -385,13 +466,14 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
         
-        # Main vertical layout container
+        # Main vertical layout container with responsive spacing
         main_container = QVBoxLayout()
-        main_container.setSpacing(dpi_manager.get_scaled_spacing(3))  # very tight spacing between sections
-        main_container.setContentsMargins(dpi_manager.get_scaled_margins(10), 
-                                         dpi_manager.get_scaled_margins(10),
-                                         dpi_manager.get_scaled_margins(10),
-                                         dpi_manager.get_scaled_margins(10))
+        responsive_spacing = dpi_manager.get_responsive_spacing()
+        responsive_margins = dpi_manager.get_responsive_margins()
+
+        main_container.setSpacing(responsive_spacing)
+        main_container.setContentsMargins(responsive_margins, responsive_margins,
+                                         responsive_margins, responsive_margins)
         central_widget.setLayout(main_container)
         
         # Top horizontal layout for scope display + controls (68% / 32%)
@@ -430,17 +512,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
                             self.channel_enabled[i] = backend_enabled
                             self.scope_display.setChannelEnabled(i, backend_enabled)
                             
-                            # CRITICAL FIX: Also sync triangle panel states to prevent conflicts
-                            if hasattr(self.scope_display, 'triangle_control_panel'):
-                                triangle_panel = self.scope_display.triangle_control_panel
-                                triangle_panel.channel_states[i] = backend_enabled
-                                if hasattr(triangle_panel, 'channel_checkboxes') and i < len(triangle_panel.channel_checkboxes):
-                                    # Temporarily disconnect signal to prevent recursive calls
-                                    checkbox = triangle_panel.channel_checkboxes[i]
-                                    checkbox.toggled.disconnect()
-                                    checkbox.setChecked(backend_enabled)
-                                    checkbox.toggled.connect(lambda checked, ch=i: triangle_panel._onChannelToggled(ch, checked))
-                                    print(f"🔧 TRIANGLE: CH{i+1} checkbox synced to {backend_enabled}")
+                            
                             
                             # Also sync cursor states for this channel
                             if hasattr(triangle_panel, 'cursor_states'):
@@ -485,11 +557,15 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
                         # Connect the signal to the slot
                         self.backend_manager.data_updated.connect(self.scope_display.onBackendDataUpdated)
                         print("📡 STARTUP: Connected backend data_updated signal to display slot")
-                        
+
+                        # Connect signal to main window for math calculations
+                        self.backend_manager.data_updated.connect(self.onBackendDataUpdated)
+                        print("📡 STARTUP: Connected backend data_updated signal to main window")
+
                         # Add debug signal to test connection
                         def debug_signal_received(data):
                             print(f"📡 MAIN: Signal received with {len(data.get('channels', {}))} channels")
-                        
+
                         self.backend_manager.data_updated.connect(debug_signal_received)
                         print("📡 STARTUP: Added debug signal handler")
                     else:
@@ -506,6 +582,14 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             # Do NOT override the backend synchronization done above
             print(f"🔧 PyQtGraph display initialized with backend-synced channels: {self.channel_enabled}")
             print(f"🔧 Display internal channel states: {self.scope_display.channel_enabled}")
+
+            # IMPORTANT: Channel visibility is controlled by channel toggle buttons, not forced here
+            print("🔧 DISPLAY: Channel visibility controlled by channel toggle buttons")
+
+            # Connect corner control signal to synchronize with main channel buttons
+            if hasattr(self.scope_display, 'cornerControlChanged'):
+                self.scope_display.cornerControlChanged.connect(self.onCornerControlChanged)
+                print("🔧 SIGNAL: Corner control signal connected")
         else:
             print("🔧 Using original QPainter display")
             self.scope_display = ResponsiveOscilloscopeDisplay()
@@ -552,17 +636,25 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             }}
         """)
         
-        # Responsive width allocation based on DPI scaling
-        if dpi_manager.scale_factor > 1.3:
-            # Give more space to controls on high DPI displays
-            graph_stretch = 60  # 60% for graph
-            controls_stretch = 40  # 40% for controls
-            print(f"DEBUG: High DPI layout - Graph: {graph_stretch}%, Controls: {controls_stretch}%")
+        # Enhanced responsive width allocation
+        breakpoint = dpi_manager.get_current_breakpoint()
+        compact_layout = dpi_manager.should_use_compact_layout()
+
+        if compact_layout or breakpoint == 'small':
+            # Compact layout: give more space to controls
+            graph_stretch = 55  # 55% for graph
+            controls_stretch = 45  # 45% for controls
+            print(f"DEBUG: Compact layout - Graph: {graph_stretch}%, Controls: {controls_stretch}%")
+        elif breakpoint == 'medium':
+            # Standard layout
+            graph_stretch = 65  # 65% for graph
+            controls_stretch = 35  # 35% for controls
+            print(f"DEBUG: Standard layout - Graph: {graph_stretch}%, Controls: {controls_stretch}%")
         else:
-            # Normal allocation for standard DPI
-            graph_stretch = 70  # 70% for graph  
-            controls_stretch = 30  # 30% for controls
-            print(f"DEBUG: Normal DPI layout - Graph: {graph_stretch}%, Controls: {controls_stretch}%")
+            # Large screens: more space for graph
+            graph_stretch = 75  # 75% for graph
+            controls_stretch = 25  # 25% for controls
+            print(f"DEBUG: Large screen layout - Graph: {graph_stretch}%, Controls: {controls_stretch}%")
             
         top_layout.addWidget(self.scope_display, graph_stretch)
         
@@ -589,18 +681,22 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         controls_widget.setLayout(controls_layout)
         
         # --- Instantiate widgets for Scale and Position panel ---
-        # Bipolar control knob with +/- controls
-        self.control_knob_widget = BipolarControlWidget(size=45)
+        # Bipolar control knob with +/- controls (responsive sizing)
+        responsive_knob_size = dpi_manager.get_responsive_knob_size(45)
+        self.control_knob_widget = BipolarControlWidget(size=responsive_knob_size)
         self.control_knob_widget.valueChanged.connect(self.onControlKnobChanged)
         
-        # Mode dropdown for selecting control type
+        # Mode dropdown for selecting control type - triangle cursors only
         self.mode_dropdown = QComboBox()
-        self.mode_dropdown.addItems(["Cursor X", "Cursor Y", "Channel X", "Channel Y"])
+        self.mode_dropdown.addItems([
+            "None", "Cursor X1", "Cursor X2", "Cursor Y1", "Cursor Y2", "Cursor FFT"
+        ])
         self.mode_dropdown.currentTextChanged.connect(self.onModeDropdownChanged)
         
-        # Target dropdown (Channel 1-4 for all modes)
+        # Target dropdown (not used for triangle cursors, disabled by default)
         self.target_dropdown = QComboBox()
-        self.target_dropdown.addItems(["Channel 1", "Channel 2", "Channel 3", "Channel 4"])
+        self.target_dropdown.addItems(["No Target"])
+        self.target_dropdown.setEnabled(False)  # Disabled by default for "None" mode
         self.target_dropdown.currentTextChanged.connect(self.onTargetDropdownChanged)
         
         # Reset/Save dropdown for position management
@@ -609,25 +705,27 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         self.action_dropdown.currentTextChanged.connect(self.onActionDropdownChanged)
         
         # Knob value display
-        self.knob_value_label = QLabel("Cursor X: 50.0")
+        self.knob_value_label = QLabel("None: No Control")
         
         # Store saved positions for each channel
         self.saved_positions = {"Channel 1": {}, "Channel 2": {}, "Channel 3": {}, "Channel 4": {}}
         
         # Track current control mode
-        self.control_mode = "cursor_x"  # cursor_x, cursor_y, channel_x, channel_y
+        self.control_mode = "none"  # none, cursor_x1, cursor_x2, cursor_y1, cursor_y2, cursor_fft
         # --- End instantiation for Scale and Position panel ---
 
         # Responsive panels layout - horizontal for normal DPI, vertical for high DPI
         panels_widget = QWidget()
         
-        # Check if we need vertical layout due to high DPI scaling
-        if dpi_manager.scale_factor > 1.3:
-            panels_layout = QVBoxLayout()  # Vertical stacking for high DPI
-            print(f"DEBUG: Using vertical panel layout for high DPI (scale factor: {dpi_manager.scale_factor})")
+        # Enhanced responsive panel layout
+        use_vertical = dpi_manager.should_use_vertical_layout()
+
+        if use_vertical:
+            panels_layout = QVBoxLayout()  # Vertical stacking for small screens/high DPI
+            print(f"DEBUG: Using vertical panel layout (breakpoint: {dpi_manager.get_current_breakpoint()}, compact: {dpi_manager.should_use_compact_layout()})")
         else:
             panels_layout = QHBoxLayout()  # Normal horizontal layout
-            print(f"DEBUG: Using horizontal panel layout for normal DPI (scale factor: {dpi_manager.scale_factor})")
+            print(f"DEBUG: Using horizontal panel layout (breakpoint: {dpi_manager.get_current_breakpoint()})")
             
         panels_layout.setSpacing(dpi_manager.get_scaled_spacing(8))  # Space between panels
         panels_layout.setContentsMargins(0, 0, 0, 0)
@@ -670,9 +768,10 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         """)
         div_base_layout.addWidget(div_base_header)
         
-        # Time Base knob
+        # Time Base knob with responsive sizing
+        responsive_knob_size = dpi_manager.get_responsive_knob_size(45)
         self.timebase_knob_widget = KnobWithControlsWidget(
-            AbletonKnob, size=45, min_val=0, max_val=100, initial_val=25, label="Time Base", unit="ms/div"
+            AbletonKnob, size=responsive_knob_size, min_val=0, max_val=100, initial_val=25, label="Time Base", unit="ms/div"
         )
         self.timebase_knob_widget.valueChanged.connect(self.onTimebaseChanged)
         self.timebase_knob_widget.rangeIncremented.connect(self.onTimebaseRangeIncrement)
@@ -681,9 +780,9 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         # Initialize scale indicator to match time_div_range
         self.timebase_knob_widget.setDisplayValue(self.time_div_range)
         div_base_layout.addWidget(self.timebase_knob_widget, 0, Qt.AlignCenter)
-        
+
         # Time Base value display (no box) - moved up 16px
-        self.timebase_value_label = QLabel("Time div.: 25.0")
+        self.timebase_value_label = QLabel("Time div.: 2.5ms")
         timebase_value_font_size = dpi_manager.scale_font_size(10)
         self.timebase_value_label.setStyleSheet(f"""
             QLabel {{
@@ -701,9 +800,9 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         self.timebase_value_label.setAlignment(Qt.AlignCenter)
         div_base_layout.addWidget(self.timebase_value_label)
         
-        # Voltage division knob
+        # Voltage division knob with responsive sizing
         self.voltage_knob_widget = KnobWithControlsWidget(
-            AbletonKnob, size=45, min_val=0, max_val=100, initial_val=40, label="V/Div", unit="V/div"
+            AbletonKnob, size=responsive_knob_size, min_val=0, max_val=100, initial_val=40, label="V/Div", unit="V/div"
         )
         self.voltage_knob_widget.valueChanged.connect(self.onVoltageChanged)
         self.voltage_knob_widget.rangeIncremented.connect(self.onVoltageRangeIncrement)
@@ -773,13 +872,13 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         trigger_layout.addWidget(trigger_header)
         
         # Trigger knob
-        self.trigger_knob = BipolarKnob(size=45, min_val=-2.5, max_val=2.5, initial_val=0,
-                                      label="Level", unit= "V")
+        self.trigger_knob = AbletonKnob(size=45, min_val=0, max_val=100, initial_val=50,
+                                      label="Trigger", unit="%")
         self.trigger_knob.valueChanged.connect(self.onTriggerChanged)
         trigger_layout.addWidget(self.trigger_knob, 0, Qt.AlignCenter)
         
         # Trigger value display
-        self.trigger_value_label = QLabel("Level: 0.00 V")
+        self.trigger_value_label = QLabel("Trigger: 50.0%")
         trigger_value_font_size = dpi_manager.scale_font_size(10)
         self.trigger_value_label.setStyleSheet(f"""
             QLabel {{
@@ -795,7 +894,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             }}
         """)
         self.trigger_value_label.setAlignment(Qt.AlignCenter)
-        trigger_layout.addWidget(self.trigger_value_label, 0, Qt.AlignCenter)
+        trigger_layout.addWidget(self.trigger_value_label)
         
         # Channel controls with reduced spacing
         dropdown_spacing = dpi_manager.get_scaled_spacing(6)
@@ -808,7 +907,8 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         dropdowns_container.setLayout(dropdowns_layout)
         
         self.channel_combo = QComboBox()
-        self.channel_combo.addItems(["Channel 1", "Channel 2", "Channel 3", "Channel 4"])
+        self.channel_combo.addItems(["None", "Channel 1", "Channel 2", "Channel 3", "Channel 4"])
+        self.channel_combo.setCurrentText("None")  # Set None as default
         self.channel_combo.currentTextChanged.connect(self.onChannelChanged)
         self.channel_combo.setStyleSheet(f"""
             QComboBox {{
@@ -865,7 +965,8 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         dropdowns_layout.addWidget(self.edge_combo)
         
         self.mode_combo = QComboBox()
-        self.mode_combo.addItems(["Normal", "Auto"])
+        self.mode_combo.addItems(["None", "Normal", "Auto", "Single"])
+        self.mode_combo.setCurrentText("None")  # Set None as default
         self.mode_combo.setStyleSheet(self.channel_combo.styleSheet())
         self.mode_combo.currentTextChanged.connect(self.onTriggerModeChanged)
         dropdowns_layout.addWidget(self.mode_combo)
@@ -1040,21 +1141,38 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         terminal_main_layout.setSpacing(0)
         terminal_widget.setLayout(terminal_main_layout)
         
-        # Left column - Measurements
-        self.measurements_display = QLabel()
-        self.measurements_display.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        # Left column - Measurements (Scrollable)
+        self.measurements_display = QTextEdit()
+        self.measurements_display.setReadOnly(True)  # Make it read-only
+        self.measurements_display.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.measurements_display.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         measurements_font_size = dpi_manager.scale_font_size(10)
         self.measurements_display.setStyleSheet(f"""
-            QLabel {{
+            QTextEdit {{
                 color: rgba(0, 255, 255, 0.9);
                 font-family: "Courier New", monospace;
                 font-size: {measurements_font_size}px;
                 font-weight: 400;
-                background: transparent;
-                border: none;
+                background: rgba(0, 20, 20, 0.8);
+                border: 1px solid rgba(0, 255, 255, 0.3);
+                border-radius: 4px;
                 padding: {dpi_manager.scale_size(8)}px;
                 margin: 0px;
                 line-height: 1.6;
+            }}
+            QTextEdit QScrollBar:vertical {{
+                background: rgba(0, 40, 40, 0.8);
+                width: 12px;
+                border: 1px solid rgba(0, 255, 255, 0.3);
+                border-radius: 6px;
+            }}
+            QTextEdit QScrollBar::handle:vertical {{
+                background: rgba(0, 255, 255, 0.6);
+                border-radius: 6px;
+                min-height: 20px;
+            }}
+            QTextEdit QScrollBar::handle:vertical:hover {{
+                background: rgba(0, 255, 255, 0.8);
             }}
         """)
         
@@ -1069,21 +1187,38 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         """)
         separator.setFixedWidth(dpi_manager.scale_size(2))
         
-        # Right column - System data
-        self.system_display = QLabel()
-        self.system_display.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        # Right column - System data (Scrollable)
+        self.system_display = QTextEdit()
+        self.system_display.setReadOnly(True)  # Make it read-only
+        self.system_display.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.system_display.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         system_font_size = dpi_manager.scale_font_size(10)
         self.system_display.setStyleSheet(f"""
-            QLabel {{
+            QTextEdit {{
                 color: rgba(0, 255, 255, 0.9);
                 font-family: "Courier New", monospace;
                 font-size: {system_font_size}px;
                 font-weight: 400;
-                background: transparent;
-                border: none;
+                background: rgba(0, 20, 20, 0.8);
+                border: 1px solid rgba(0, 255, 255, 0.3);
+                border-radius: 4px;
                 padding: {dpi_manager.scale_size(8)}px;
                 margin: 0px;
                 line-height: 1.6;
+            }}
+            QTextEdit QScrollBar:vertical {{
+                background: rgba(0, 40, 40, 0.8);
+                width: 12px;
+                border: 1px solid rgba(0, 255, 255, 0.3);
+                border-radius: 6px;
+            }}
+            QTextEdit QScrollBar::handle:vertical {{
+                background: rgba(0, 255, 255, 0.6);
+                border-radius: 6px;
+                min-height: 20px;
+            }}
+            QTextEdit QScrollBar::handle:vertical:hover {{
+                background: rgba(0, 255, 255, 0.8);
             }}
         """)
         
@@ -1138,19 +1273,19 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         self.math_button = ResponsiveStyledButton("OFF", "math")
         self.math_button.setCheckable(True)
         self.math_button.clicked.connect(self.onMathToggle)
+        self.math_button.setToolTip("Toggle Math Panel (Shift+M)")
         self.math_enabled = False
         
         # Math panel state variables
         self.math_operation = "+"  # Current math operation (+, -, *, /)
-        self.math_source1 = "Channel 1"  # Source channel 1
-        self.math_source2 = "Channel 2"  # Source channel 2
+        self.math_source1 = "Channel 0"  # Source channel 0
+        self.math_source2 = "Channel 1"  # Source channel 1
         self.math_result_data = []  # Cached math result
         self.math_update_needed = True  # Flag to recalculate math
         
-        # Make button square
-        button_size = dpi_manager.scale_size(45)  # Height remains the same
-        button_width = dpi_manager.scale_size(80)  # Further increased width
-        self.math_button.setFixedSize(button_width, button_size)
+        # Make button responsive to screen size
+        responsive_button_width, responsive_button_height = dpi_manager.get_responsive_button_size(80, 45)
+        self.math_button.setFixedSize(responsive_button_width, responsive_button_height)
         math_layout.addWidget(self.math_button, 0, Qt.AlignCenter)
         
         # Math Panel Dropdowns
@@ -1224,7 +1359,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         self.source1_combo.setStyleSheet(math_dropdown_style)
         self.source1_combo.currentTextChanged.connect(self.onSource1Changed)
         math_dropdowns_layout.addWidget(self.source1_combo)
-        
+
         # Source 2 dropdown
         self.source2_combo = QComboBox()
         self.source2_combo.addItems(["Channel 1", "Channel 2", "Channel 3", "Channel 4"])
@@ -1306,10 +1441,9 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         self.fft_button.setCheckable(True)
         self.fft_button.clicked.connect(self.onFFTToggle)
         self.fft_enabled = False
-        # Make button exactly like math button
-        button_size = dpi_manager.scale_size(45)  # Height remains the same
-        button_width = dpi_manager.scale_size(80)  # Further increased width (from math panel)
-        self.fft_button.setFixedSize(button_width, button_size)
+        # Make button exactly like math button (responsive)
+        responsive_button_width, responsive_button_height = dpi_manager.get_responsive_button_size(80, 45)
+        self.fft_button.setFixedSize(responsive_button_width, responsive_button_height)
         fft_left_layout.addWidget(self.fft_button, 0, Qt.AlignCenter)
         
         # FFT Panel Dropdowns (exact match to MATH panel)
@@ -1402,8 +1536,8 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         fft_right_layout.setSpacing(dpi_manager.get_scaled_spacing(8))
         fft_right_section.setLayout(fft_right_layout)
         
-        # Extract exact styling from KnobWithControlsWidget
-        button_size = dpi_manager.scale_size(20)  # From DIV BASE
+        # Extract exact styling from KnobWithControlsWidget (responsive)
+        responsive_control_size = dpi_manager.get_responsive_knob_size(35)  # Smaller than main knobs
         button_style = f"""
             QPushButton {{
                 background: #2A2A2A;
@@ -1446,20 +1580,20 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         fft_pts_controls_layout.setSpacing(0)  # No spacing between elements
         fft_pts_controls.setLayout(fft_pts_controls_layout)
         
-        # FFT pts controls
+        # FFT pts controls (responsive sizing)
         self.fft_pts_minus_btn = QPushButton("−")
-        self.fft_pts_minus_btn.setFixedSize(button_size, button_size)
+        self.fft_pts_minus_btn.setFixedSize(responsive_control_size, responsive_control_size)
         self.fft_pts_minus_btn.setStyleSheet(button_style)
         self.fft_pts_minus_btn.clicked.connect(self.onFFTPtsDecrement)
-        
+
         self.fft_pts_value = 4  # Start with 4 (index 2 in powers of 2 array)
         self.fft_pts_display = QLabel(str(self.fft_pts_value))
-        self.fft_pts_display.setFixedSize(button_size, button_size)
+        self.fft_pts_display.setFixedSize(responsive_control_size, responsive_control_size)
         self.fft_pts_display.setStyleSheet(display_style)
         self.fft_pts_display.setAlignment(Qt.AlignCenter)
-        
+
         self.fft_pts_plus_btn = QPushButton("+")
-        self.fft_pts_plus_btn.setFixedSize(button_size, button_size)
+        self.fft_pts_plus_btn.setFixedSize(responsive_control_size, responsive_control_size)
         self.fft_pts_plus_btn.setStyleSheet(button_style)
         self.fft_pts_plus_btn.clicked.connect(self.onFFTPtsIncrement)
         
@@ -1500,20 +1634,20 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         fft_avg_controls_layout.setSpacing(0)  # No spacing between elements
         fft_avg_controls.setLayout(fft_avg_controls_layout)
         
-        # Averaging controls
+        # Averaging controls (responsive sizing)
         self.fft_avg_minus_btn = QPushButton("−")
-        self.fft_avg_minus_btn.setFixedSize(button_size, button_size)
+        self.fft_avg_minus_btn.setFixedSize(responsive_control_size, responsive_control_size)
         self.fft_avg_minus_btn.setStyleSheet(button_style)
         self.fft_avg_minus_btn.clicked.connect(self.onFFTAvgDecrement)
-        
+
         self.fft_avg_value = 0  # Start with 0
         self.fft_avg_display = QLabel(str(self.fft_avg_value))
-        self.fft_avg_display.setFixedSize(button_size, button_size)
+        self.fft_avg_display.setFixedSize(responsive_control_size, responsive_control_size)
         self.fft_avg_display.setStyleSheet(display_style)
         self.fft_avg_display.setAlignment(Qt.AlignCenter)
-        
+
         self.fft_avg_plus_btn = QPushButton("+")
-        self.fft_avg_plus_btn.setFixedSize(button_size, button_size)
+        self.fft_avg_plus_btn.setFixedSize(responsive_control_size, responsive_control_size)
         self.fft_avg_plus_btn.setStyleSheet(button_style)
         self.fft_avg_plus_btn.clicked.connect(self.onFFTAvgIncrement)
         
@@ -1692,12 +1826,36 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             # X POS
             xpos_knob = BipolarKnob(size=36, min_val=-50, max_val=50, initial_val=0)
             xpos_label = QLabel(f"{channel_names[ch]} X")
+            xpos_label.setStyleSheet(f"""
+                QLabel {{
+                    color: rgba(240, 240, 240, 0.95);
+                    font-family: "{FONTS['medium']}";
+                    font-size: {dpi_manager.scale_font_size(10)}px;
+                    font-weight: 500;
+                    background: transparent;
+                    border: none;
+                    padding: {dpi_manager.scale_size(2)}px;
+                    margin: 0px;
+                }}
+            """)
             xpos_label.setAlignment(Qt.AlignCenter)
             xpos_knob.valueChanged.connect(lambda value, ch=ch: self.onChannelXPosChanged(ch, value))
             self.channel_xpos_knobs.append(xpos_knob)
             # Y POS
-            ypos_knob = BipolarKnob(size=36, min_val=-50, max_val=50, initial_val=0)
+            ypos_knob = BipolarKnob(size=36, min_val=-100, max_val=100, initial_val=0)
             ypos_label = QLabel(f"{channel_names[ch]} Y")
+            ypos_label.setStyleSheet(f"""
+                QLabel {{
+                    color: rgba(240, 240, 240, 0.95);   
+                    font-family: "{FONTS['medium']}";
+                    font-size: {dpi_manager.scale_font_size(10)}px;
+                    font-weight: 500;
+                    background: transparent;
+                    border: none;
+                    padding: {dpi_manager.scale_size(2)}px;
+                    margin: 0px;
+                }}
+            """)
             ypos_label.setAlignment(Qt.AlignCenter)
             ypos_knob.valueChanged.connect(lambda value, ch=ch: self.onChannelYPosChanged(ch, value))
             self.channel_ypos_knobs.append(ypos_knob)
@@ -1706,6 +1864,29 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             xypos_grid_layout.addWidget(xpos_knob, ch, 1)
             xypos_grid_layout.addWidget(ypos_label, ch, 2)
             xypos_grid_layout.addWidget(ypos_knob, ch, 3)
+
+        # Add MATH channel position knob (row 4)
+        # MATH Y POS (no X position needed for math channel)
+        self.math_ypos_knob = BipolarKnob(size=36, min_val=-50, max_val=50, initial_val=0)
+        math_ypos_label = QLabel("MATH Y")
+        math_ypos_label.setAlignment(Qt.AlignCenter)
+        math_ypos_label.setStyleSheet(f"""
+            QLabel {{
+                color: rgba(240, 240, 240, 0.95);
+                font-family: "{FONTS['medium']}";
+                font-size: {dpi_manager.scale_font_size(10)}px;
+                font-weight: 500;
+                background: transparent;
+                border: none;
+                padding: {dpi_manager.scale_size(2)}px;
+                margin: 0px;
+            }}
+        """)
+        self.math_ypos_knob.valueChanged.connect(self.onMathYPosChanged)
+
+        # Add MATH knob to grid: span across columns 1-2 (centered)
+        xypos_grid_layout.addWidget(math_ypos_label, 4, 1)
+        xypos_grid_layout.addWidget(self.math_ypos_knob, 4, 2)
 
         # Remove previous single-knob widgets from console_c_layout
         for i in reversed(range(console_c_layout.count())):
@@ -1742,9 +1923,9 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         self.run_stop_btn.setCheckable(True)
         self.run_stop_btn.clicked.connect(self.toggleRunStop)
         
-        # Initialize Run/Stop button to correct state
-        self.run_stop_btn.setChecked(False)  # Start in stopped state
-        self.run_stop_btn.setText("RUN")     # Show "RUN" initially
+        # Initialize Run/Stop button to correct state - start in running state
+        self.run_stop_btn.setChecked(True)   # Start in running state (checked = running)
+        self.run_stop_btn.setText("STOP")    # Show "STOP" initially since we're running
         
         clear_btn = ResponsiveStyledButton("CLEAR", "clear")
         clear_btn.clicked.connect(self.clearDisplay)
@@ -1752,16 +1933,16 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         measure_btn = ResponsiveStyledButton("MEASURE", "measure")
         measure_btn.clicked.connect(self.toggleMeasure)
         
-        auto_btn = ResponsiveStyledButton("AUTO")
+        auto_btn = ResponsiveStyledButton("AUTO", "auto")
         auto_btn.clicked.connect(self.autoSetup)
-        
-        default_btn = ResponsiveStyledButton("DEFAULT")
+
+        default_btn = ResponsiveStyledButton("DEFAULT", "default")
         default_btn.clicked.connect(self.defaultSettings)
-        
-        undo_btn = ResponsiveStyledButton("UNDO")
+
+        undo_btn = ResponsiveStyledButton("UNDO", "undo")
         undo_btn.clicked.connect(self.undoLastAction)
-        
-        config_btn = ResponsiveStyledButton("CONFIG")
+
+        config_btn = ResponsiveStyledButton("CONFIG", "config")
         config_btn.clicked.connect(self.openConfig)
         
         buttons_layout.addWidget(self.run_stop_btn)
@@ -1771,6 +1952,9 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         buttons_layout.addWidget(default_btn)
         buttons_layout.addWidget(undo_btn)
         buttons_layout.addWidget(config_btn)
+
+        # Add keyboard shortcuts for buttons (Q to U)
+        self.setupButtonShortcuts(clear_btn, measure_btn, auto_btn, default_btn, undo_btn, config_btn)
         
         button_padding = dpi_manager.get_scaled_margins(8)
         buttons_widget.setStyleSheet(f"""
@@ -1782,6 +1966,9 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             }}
         """)
         main_container.addWidget(buttons_widget)
+
+    
+
         
         # Interactive Command Terminal (Row 4)
         # Remove the command terminal widget and replace with channel toggle buttons
@@ -1793,51 +1980,111 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
 
         self.channel_toggle_buttons = []
         channel_names = ["CH1", "CH2", "CH3", "CH4"]
+        shortcuts = [ "1", "2", "3", "4" ]  # Shortcuts for toggling channels
         for i, name in enumerate(channel_names):
             btn = QPushButton(name)
             btn.setCheckable(True)
+            btn.setShortcut(shortcuts[i])  # Set shortcut for each button
             btn.setChecked(False)  # Start with all channels hidden
             btn.setStyleSheet(f"""
                 QPushButton {{
-                background: #2A2A2A;
+                    background: #2A2A2A;
                     color: {['#00FFFF', '#FFFF00', '#FF00FF', '#00FF00'][i]};
-                border: 2px solid #000000;
-                border-radius: {dpi_manager.scale_size(10)}px;
+                    border: 2px solid #000000;
+                    border-radius: {dpi_manager.scale_size(10)}px;
                     font-family: '{FONTS['medium']}';
                     font-size: {dpi_manager.scale_font_size(13)}px;
                     font-weight: 600;
                     padding: {dpi_manager.scale_size(8)}px;
-            }}
+                }}
                 QPushButton:checked {{
                     background: {['#00FFFF', '#FFFF00', '#FF00FF', '#00FF00'][i]};
                     color: #2A2A2A;
                     border: 2px solid #000000;
-            }}
-        """)
-            btn.toggled.connect(lambda checked, ch=i: self.scope_display.setChannelEnabled(ch, checked))
+                }}
+            """)
+            btn.toggled.connect(lambda checked, ch=i: self.onChannelToggleButtonChanged(ch, checked))
             channel_buttons_layout.addWidget(btn)
             self.channel_toggle_buttons.append(btn)
-           
-           # Add keyboard shortcut (1 -> channel 0, 2 -> channel 1, etc.)
-            shortcut = QShortcut(QKeySequence(str(i + 1)), self)
-            shortcut.activated.connect(lambda ch=i: self.channel_toggle_buttons[ch].click())
-        
+
         main_container.addWidget(channel_buttons_widget)
-        
+
         # On startup, ensure all channels are hidden in the plot
         for ch in range(4):
             self.scope_display.setChannelEnabled(ch, False)
         
         # Initialize FFT display state
-        self.updateFFTDisplay()
+        # self.updateFFTDisplay()  # Will be called later when FFT is enabled
         
         
+        #the ui functions being defined here
+        
+        
+        
+        # Initialize time base with default value (after UI is fully set up)
+        self.onTimebaseChanged(25)  # Initialize with 25% knob value
+
         # Initialize data source with current configuration
         QTimer.singleShot(500, self.applyConfigurationToDataSource)  # Apply config after UI is ready
-        
+
         # Force immediate waveform generation for testing
         QTimer.singleShot(100, self.scope_display.generateChannelWaveforms)
-        
+
+    def setupButtonShortcuts(self, clear_btn, measure_btn, auto_btn, default_btn, undo_btn, config_btn):
+        """Setup keyboard shortcuts for main control buttons"""
+        # Q - Run/Stop (trigger button click to maintain state consistency)
+        self.run_stop_shortcut = QShortcut(QKeySequence("S"), self)
+        self.run_stop_shortcut.activated.connect(self.run_stop_btn.click)
+
+        # W - Clear
+        self.clear_shortcut = QShortcut(QKeySequence("R"), self)
+        self.clear_shortcut.activated.connect(self.clearDisplay)
+
+        # E - Measure
+        self.measure_shortcut = QShortcut(QKeySequence("M"), self)
+        self.measure_shortcut.activated.connect(self.toggleMeasure)
+
+        # R - Auto
+        self.auto_shortcut = QShortcut(QKeySequence("A"), self)
+        self.auto_shortcut.activated.connect(self.autoSetup)
+
+        # T - Default
+        self.default_shortcut = QShortcut(QKeySequence("D"), self)
+        self.default_shortcut.activated.connect(self.defaultSettings)
+
+        # Y - Undo
+        self.undo_shortcut = QShortcut(QKeySequence("U"), self)
+        self.undo_shortcut.activated.connect(self.undoLastAction)
+
+        # U - Config
+        self.config_shortcut = QShortcut(QKeySequence("C"), self)
+        self.config_shortcut.activated.connect(self.openConfig)
+
+        # Shift+M - Math Toggle
+        self.math_toggle_shortcut = QShortcut(QKeySequence("Shift+M"), self)
+        self.math_toggle_shortcut.activated.connect(self.onMathToggle)
+
+        # Update button tooltips to show shortcuts
+        self.run_stop_btn.setToolTip("Run/Stop (S)")
+        clear_btn.setToolTip("Clear Display (R)")
+        measure_btn.setToolTip("Toggle Measurements (M)")
+        auto_btn.setToolTip("Auto Setup (A)")
+        default_btn.setToolTip("Default Settings (D)")
+        undo_btn.setToolTip("Undo Last Action (U)")
+        config_btn.setToolTip("Configuration (C)")
+
+        print("🎹 SHORTCUTS: Button keyboard shortcuts initialized (including Shift+M for Math)")
+
+    def showAboutDialog(self):
+        """Show the About dialog"""
+        try:
+            about_dialog = AboutDialog(self)
+            about_dialog.exec_()
+        except Exception as e:
+            print(f"❌ ERROR: Failed to open About dialog: {e}")
+            import traceback
+            traceback.print_exc()
+
     def resizeEvent(self, event):
         """Handle window resize events"""
         super().resizeEvent(event)
@@ -1855,42 +2102,61 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         self.time_div_base = value / 100.0 * 10.0  # Scale 0-100 to 0-10ms base range
         
         # Calculate actual time division with range multiplier
-        actual_time_div = self.time_div_base * (10 ** self.time_div_range)
-        
-        # Get the selected channel from Trigger panel dropdown
-        current_channel_idx = self.getSelectedChannelIndex()
-        print(f"🔧 TIMEBASE: Selected channel index: {current_channel_idx}")
-        
-        # Store the time division for the selected channel
-        if not hasattr(self, 'channel_time_div'):
-            self.channel_time_div = [1.0] * 4  # Initialize per-channel time divisions
-        self.channel_time_div[current_channel_idx] = actual_time_div
-        print(f"🔧 TIMEBASE: Stored time division {actual_time_div}ms for CH{current_channel_idx + 1}")
-        
-        # Update scope display time scale for the selected channel (convert ms to seconds for consistency)
-        time_div_seconds = actual_time_div / 1000.0
-        self.scope_display.setTimeScale(time_div_seconds)  # For now, still use global but update selected channel
-        
-        # Also update backend API for persistence
-        try:
-            # Backend call removed - to be implemented in new backend
-            # oscilloscope_backend.set_time_division(current_channel_idx, time_div_seconds)
-            pass  # Placeholder for backend implementation
-        except Exception as e:
-            print(f"Warning: Could not sync time division to backend: {e}")
-        
-        # Format and update the value display using backend formatting
-        # Backend format function removed - to be implemented in new backend
-        # formatted_time_div = format_time_division(time_div_seconds)
-        formatted_time_div = f"{time_div_seconds:.2e}s"  # Temporary fallback
-        self.timebase_value_label.setText(f"Time div.: {formatted_time_div}")
-        
-        # Batch this update instead of immediate terminal update
-        self.batchUpdate('terminal', f"CH{current_channel_idx + 1} time division: {formatted_time_div}")
+        actual_time_div_ms = self.time_div_base * (10 ** self.time_div_range)
+        actual_time_div_seconds = actual_time_div_ms / 1000.0  # Convert to seconds
+
+        print(f"🔧 TIMEBASE: Calculated time division: {actual_time_div_ms}ms ({actual_time_div_seconds:.6f}s)")
+
+        # Find the closest time division in the backend's time_divisions array
+        if hasattr(self.backend_manager, 'time_divisions'):
+            time_divisions = self.backend_manager.time_divisions
+            # Find the closest match
+            closest_index = 0
+            min_diff = abs(time_divisions[0] - actual_time_div_seconds)
+
+            for i, td in enumerate(time_divisions):
+                diff = abs(td - actual_time_div_seconds)
+                if diff < min_diff:
+                    min_diff = diff
+                    closest_index = i
+
+            # Update backend global time division
+            self.backend_manager.set_global_tdiv(closest_index)
+            actual_backend_tdiv = time_divisions[closest_index]
+
+            print(f"🔧 TIMEBASE: Set backend global_tdiv to index {closest_index} = {actual_backend_tdiv:.6f}s")
+
+            # Update scope display time scale
+            self.scope_display.setTimeScale(actual_backend_tdiv)
+
+            # Format and update the value display
+            formatted_time_div = self.format_time_division(actual_backend_tdiv)
+            self.timebase_value_label.setText(f"Time div.: {formatted_time_div}")
+
+            # Batch this update instead of immediate terminal update
+            self.batchUpdate('terminal', f"Global time division: {formatted_time_div}")
+
+        else:
+            # Fallback if backend doesn't have time_divisions
+            self.scope_display.setTimeScale(actual_time_div_seconds)
+            formatted_time_div = f"{actual_time_div_seconds:.2e}s"
+            self.timebase_value_label.setText(f"Time div.: {formatted_time_div}")
+            self.batchUpdate('terminal', f"Time division: {formatted_time_div}")
         
         # Force display update to apply new scaling immediately
         self.scope_display.update()
-        
+
+    def format_time_division(self, time_div_seconds):
+        """Format time division value with appropriate units"""
+        if time_div_seconds >= 1.0:
+            return f"{time_div_seconds:.3f}s"
+        elif time_div_seconds >= 1e-3:
+            return f"{time_div_seconds*1e3:.1f}ms"
+        elif time_div_seconds >= 1e-6:
+            return f"{time_div_seconds*1e6:.1f}µs"
+        else:
+            return f"{time_div_seconds*1e9:.1f}ns"
+
     def onTimebaseRangeIncrement(self):
         """Handle time division range increment (+)"""
         print(f"🔧 TIMEBASE RANGE: Increment button pressed, current range: {self.time_div_range}")
@@ -1912,8 +2178,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             
             # Update display and terminal
             self.onTimebaseChanged(new_knob_value)
-            current_channel_idx = self.getSelectedChannelIndex()
-            self.batchUpdate('terminal', f"CH{current_channel_idx + 1} time range increased (×10)")
+            self.batchUpdate('terminal', f"Time range increased (×10)")
         else:
             print(f"🔧 TIMEBASE RANGE: Cannot increment - already at max range {self.time_div_range}")
             
@@ -1936,11 +2201,15 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             
             # Update display and terminal
             self.onTimebaseChanged(new_knob_value)
-            current_channel_idx = self.getSelectedChannelIndex()
-            self.batchUpdate('terminal', f"CH{current_channel_idx + 1} time range decreased (×0.1)")
+            self.batchUpdate('terminal', f"Time range decreased (×0.1)")
         
     def onVoltageChanged(self, value):
         """Handle voltage division change with backend integration"""
+        # LOOP PREVENTION: Check if we're updating the knob programmatically
+        if hasattr(self, '_updating_voltage_knob') and self._updating_voltage_knob:
+            print("🔧 VOLTAGE: Skipping onVoltageChanged - programmatic knob update in progress")
+            return
+
         # Calculate actual voltage division with range multiplier
         if self.voltage_div_range == 0:
             # Volts range: Scale 0-100 to 0-10V
@@ -1950,22 +2219,31 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             # Millivolts range: Scale 0-100 to 0-1000mV, convert to volts for internal use
             self.voltage_div_base = value / 100.0 * 1000.0  # 0-1000 mV range
             actual_voltage_div = self.voltage_div_base / 1000.0  # Convert mV to V
-        
-        # Update current channel's voltage division
-        current_channel_idx = self.getSelectedChannelIndex()
-        if 0 <= current_channel_idx < 4:
-            self.channel_voltage_div[current_channel_idx] = actual_voltage_div
+
+        print(f"🔧 VOLTAGE: Knob changed to {value}, calculated voltage division: {actual_voltage_div:.6f}V")
+
+        # Update voltage division for ALL ENABLED/VISIBLE channels, not just trigger-selected channel
+        channels_updated = []
+        for ch_idx in range(4):
+            # Check if channel is enabled/visible in the display
+            if (hasattr(self, 'scope_display') and
+                hasattr(self.scope_display, 'channel_enabled') and
+                ch_idx < len(self.scope_display.channel_enabled) and
+                self.scope_display.channel_enabled[ch_idx]):
+
+                # Update this channel's voltage division
+                self.channel_voltage_div[ch_idx] = actual_voltage_div
+
+                # Update scope display voltage scale for this channel
+                self.scope_display.setVoltageDiv(ch_idx, actual_voltage_div)
+                channels_updated.append(ch_idx)
+                print(f"🔧 VOLTAGE: Updated CH{ch_idx} voltage division to {actual_voltage_div:.6f}V")
+
+        if channels_updated:
+            print(f"🔧 VOLTAGE: Applied voltage division {actual_voltage_div:.6f}V to enabled channels: {channels_updated}")
+        else:
+            print("🔧 VOLTAGE: No enabled channels found - voltage division not applied")
             
-            # Update scope display voltage scale for the current channel
-            self.scope_display.setVoltageDiv(current_channel_idx, actual_voltage_div)
-            
-            # Also update backend API for persistence
-            try:
-                # Backend call removed - to be implemented in new backend
-                # oscilloscope_backend.set_voltage_division(current_channel_idx, actual_voltage_div)
-                pass  # Placeholder for backend implementation
-            except Exception as e:
-                print(f"Warning: Could not sync voltage division to backend: {e}")
         
         # Format and update the value display using backend formatting
         # Format voltage division with correct units
@@ -1978,8 +2256,12 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         
         self.voltage_value_label.setText(f"Volt div.: {formatted_voltage_div}")
         
-        # Batch this update
-        self.batchUpdate('terminal', f"CH{current_channel_idx + 1} voltage division: {formatted_voltage_div}")
+        # Batch this update - show which channels were affected
+        if channels_updated:
+            channels_str = ", ".join([f"CH{ch}" for ch in channels_updated])
+            self.batchUpdate('terminal', f"{channels_str} voltage division: {formatted_voltage_div}")
+        else:
+            self.batchUpdate('terminal', f"Voltage division: {formatted_voltage_div} (no enabled channels)")
         
         # Force display update to apply new scaling immediately
         self.scope_display.update()
@@ -2041,109 +2323,191 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             self.batchUpdate('terminal', f"CH{current_channel_idx + 1} voltage range: volts")
             
     def getSelectedChannelIndex(self):
-        """Get the currently selected channel index (0-3)"""
+        """Get the currently selected channel index (0-3), returns -1 if None selected"""
         if hasattr(self, 'channel_combo'):
             channel_text = self.channel_combo.currentText()
             print(f"🔧 CHANNEL SELECTION: Current channel text: '{channel_text}'")
-            if "Channel 1" in channel_text:
-                print(f"🔧 CHANNEL SELECTION: Returning channel index 0")
+            if channel_text == "None":
+                print(f"🔧 CHANNEL SELECTION: None selected, returning -1")
+                return -1
+            elif "Channel 1" in channel_text:  # UI "Channel 1" → Backend index 0 (CH1)
+                print(f"🔧 CHANNEL SELECTION: UI 'Channel 1' → Backend index 0 (CH1)")
                 return 0
-            elif "Channel 2" in channel_text:
-                print(f"🔧 CHANNEL SELECTION: Returning channel index 1")
+            elif "Channel 2" in channel_text:  # UI "Channel 2" → Backend index 1 (CH2)
+                print(f"🔧 CHANNEL SELECTION: UI 'Channel 2' → Backend index 1 (CH2)")
                 return 1
-            elif "Channel 3" in channel_text:
-                print(f"🔧 CHANNEL SELECTION: Returning channel index 2")
+            elif "Channel 3" in channel_text:  # UI "Channel 3" → Backend index 2 (CH3)
+                print(f"🔧 CHANNEL SELECTION: UI 'Channel 3' → Backend index 2 (CH3)")
                 return 2
-            elif "Channel 4" in channel_text:
-                print(f"🔧 CHANNEL SELECTION: Returning channel index 3")
+            elif "Channel 4" in channel_text:  # UI "Channel 4" → Backend index 3 (CH4)
+                print(f"🔧 CHANNEL SELECTION: UI 'Channel 4' → Backend index 3 (CH4)")
                 return 3
-        print(f"🔧 CHANNEL SELECTION: No channel_combo found, defaulting to channel index 0")
-        return 0  # Default to channel 1
+        print(f"🔧 CHANNEL SELECTION: No channel_combo found, defaulting to None (-1)")
+        return -1  # Default to None
         
     def onTriggerChanged(self, value):
         """Handle trigger level change with backend integration"""
-        self.trigger_value_label.setText(f"Level: {value:.3f} V")
+        # Get current channel index for trigger
         current_channel_idx = self.getSelectedChannelIndex()
-        if hasattr(self, 'backend_manager') and self.backend_manager:
-            vdiv = self.backend_manager.channel_vdiv[current_channel_idx] if current_channel_idx < len(self.backend_manager.channel_vdiv) else 1.0
-            voltage = value
-            self.backend_manager.set_trigger_channel(current_channel_idx)
-            self.backend_manager.set_trigger_level(value)
-            if vdiv < 1:
-                trigger_str = f"{voltage*1000:.1f} mV"
-            else:
-                trigger_str = f"{voltage:.3f} V"
-            print(f"✅ TRIGGER: Level set to {trigger_str} for CH{current_channel_idx+1}")
+        print(f"🔧 TRIGGER: Current channel index for trigger: {current_channel_idx}")
+
+        if current_channel_idx == -1:
+            print("🔧 TRIGGER: No channel selected - trigger level change ignored")
+            trigger_message = "No channel selected for trigger"
         else:
-            print("⚠️ TRIGGER: Backend manager not available")
-        self.trigger_value_label.setText(f"Trigger: {voltage:.3f}V")
+            # Update trigger level using backend trigger system
+            trigger_message = self.trigger_system.set_global_trigger_level(value)
+
+        # Update the value display
+        self.trigger_value_label.setText(f"Trigger: {value:.1f}%")
+
+        # Batch the terminal update
         self.batchUpdate('terminal', value)
+
+        # Print trigger status for debugging
+        print(f"Trigger updated: {trigger_message}")
         
     def onTriggerEdgeChanged(self, edge_text):
         """Handle trigger edge selection change"""
-        edge = "Rising" if "Rising" in edge_text else "Falling"
-        if hasattr(self, 'backend_manager') and self.backend_manager:
-            self.backend_manager.set_trigger_edge(edge)
-            print(f"✅ TRIGGER: Edge set to {edge}")
-        else:
-            print("⚠️ TRIGGER: Backend manager not available")
+        # Convert UI text to backend format
+        edge_symbol = "↑" if "Rising" in edge_text else "↓"
+        
+        # Update trigger edge using backend trigger system
+        edge_message = self.trigger_system.set_global_trigger_edge(edge_symbol)
+        
+        # Batch the terminal update
         self.batchUpdate('terminal', edge_text)
+        
+        # Print edge status for debugging
+        print(f"Trigger edge updated: {edge_message}")
         
     def onTriggerModeChanged(self, mode_text):
         """Handle trigger mode selection change"""
-        # Update trigger mode using backend trigger system
-        if hasattr(self, 'backend_manager') and self.backend_manager:
-            self.backend_manager.set_global_trigger(mode=mode_text)
-            print(f"✅ TRIGGER: Mode set to {mode_text}")
+        if mode_text == "None":
+            print("🔧 TRIGGER MODE: None selected - disabling trigger")
+            # Disable trigger when "None" is selected
+            self.trigger_system.toggle_global_trigger(False)
+            mode_message = "Trigger disabled (None mode)"
         else:
-            print("⚠️ TRIGGER: Backend manager not available")
-        
+            print(f"🔧 TRIGGER MODE: {mode_text} selected")
+            # Set trigger mode
+            mode_message = self.trigger_system.set_global_trigger_mode(mode_text)
+
+            # Only enable trigger if BOTH channel and mode are selected (not "None")
+            current_channel = self.channel_combo.currentText()
+            if current_channel != "None":
+                print(f"🔧 TRIGGER: Both channel ({current_channel}) and mode ({mode_text}) selected - enabling trigger")
+                self.trigger_system.toggle_global_trigger(True)
+            else:
+                print(f"🔧 TRIGGER: Mode selected but channel is None - trigger remains disabled")
+
         # Update terminal display
         self.updateTerminalDisplay()
+
+        # Print mode status for debugging
+        print(f"Trigger mode updated: {mode_message}")
         
     def onControlKnobChanged(self, value):
         """Handle control knob change"""
         self.updateKnobValueDisplay()
-        
-        # Get the selected channel (0-3 for channels 1-4)
-        target_text = self.target_dropdown.currentText()
-        channel_idx = int(target_text.split()[-1]) - 1  # "Channel 1" -> 0, "Channel 2" -> 1, etc.
-        
+
+        # Only process if not in "none" mode
+        if self.control_mode == "none":
+            return  # Do nothing when in "None" mode
+
         # Convert knob value (-100 to +100) to appropriate position range
-        # For cursors: map to time/voltage divisions (-5 to +5 divisions)
-        # For channels: map to position offset (-2 to +2 divisions)
-        
-        if self.control_mode == "cursor_x":
-            # X cursor: map -100 to +100 -> -5 to +5 time divisions
-            x_position = (value / 100.0) * 5.0
-            self.scope_display.setCursorX(channel_idx, x_position)
-            
-        elif self.control_mode == "cursor_y":
-            # Y cursor: map -100 to +100 -> -5 to +5 voltage divisions
-            y_position = (value / 100.0) * 5.0
-            self.scope_display.setCursorY(channel_idx, y_position)
-            
-        elif self.control_mode == "channel_x":
-            # Channel X position: map -100 to +100 -> -2 to +2 divisions
-            x_position = (value / 100.0) * 2.0
-            self.scope_display.setChannelXPosition(channel_idx, x_position)
-            
-        elif self.control_mode == "channel_y":
-            # Channel Y position: map -100 to +100 -> -2 to +2 divisions
-            y_position = (value / 100.0) * 2.0
-            self.scope_display.setChannelYPosition(channel_idx, y_position)
-        
+        if self.control_mode.startswith("cursor_"):
+            # Triangle cursor modes: X1, X2, Y1, Y2, FFT
+            cursor_type = self.control_mode.replace("cursor_", "").upper()
+
+            # Map -100 to +100 to appropriate cursor position
+            if cursor_type in ["X1", "X2", "FFT"]:
+                # Vertical cursors (time): map to time divisions
+                position = (value / 100.0) * 5.0  # -5 to +5 time divisions
+                self.setTriangleCursorPosition(cursor_type, position)
+
+            elif cursor_type in ["Y1", "Y2"]:
+                # Horizontal cursors (voltage): map to voltage divisions
+                position = (value / 100.0) * 5.0  # -5 to +5 voltage divisions
+                self.setTriangleCursorPosition(cursor_type, position)
+
         # Force display update to show changes immediately
         self.scope_display.update()
+
+    def setTriangleCursorPosition(self, cursor_type, position):
+        """Set triangle cursor position and ensure it's visible"""
+        # Access the triangle cursor system through the PyQtGraph display
+        if hasattr(self.scope_display, 'cursors') and cursor_type in self.scope_display.cursors:
+            cursor = self.scope_display.cursors[cursor_type]
+
+            # Set cursor position
+            cursor.setPos(position)
+
+            # Ensure cursor is visible
+            if not cursor.isVisible():
+                cursor.setVisible(True)
+                # Also update the triangle control panel checkbox
+                if hasattr(self.scope_display, 'triangle_control_panel'):
+                    triangle_panel = self.scope_display.triangle_control_panel
+                    if hasattr(triangle_panel, 'cursor_checkboxes') and cursor_type in triangle_panel.cursor_checkboxes:
+                        checkbox = triangle_panel.cursor_checkboxes[cursor_type]
+                        checkbox.blockSignals(True)
+                        checkbox.setChecked(True)
+                        checkbox.blockSignals(False)
+                        triangle_panel.cursor_states[cursor_type] = True
+                        print(f"🎯 CONSOLE A: Enabled {cursor_type} cursor via knob control")
+
+            print(f"🎯 CONSOLE A: Set {cursor_type} cursor position to {position:.2f}")
+        else:
+            print(f"⚠️ CONSOLE A: Cursor {cursor_type} not found in triangle system")
+
+    def ensureTriangleCursorVisible(self, cursor_type):
+        """Ensure the selected triangle cursor is visible when selected in Console A"""
+        if hasattr(self.scope_display, 'cursors') and cursor_type in self.scope_display.cursors:
+            cursor = self.scope_display.cursors[cursor_type]
+
+            # Make cursor visible if it's not already
+            if not cursor.isVisible():
+                cursor.setVisible(True)
+
+                # Update the triangle control panel checkbox
+                if hasattr(self.scope_display, 'triangle_control_panel'):
+                    triangle_panel = self.scope_display.triangle_control_panel
+                    if hasattr(triangle_panel, 'cursor_checkboxes') and cursor_type in triangle_panel.cursor_checkboxes:
+                        checkbox = triangle_panel.cursor_checkboxes[cursor_type]
+                        checkbox.blockSignals(True)
+                        checkbox.setChecked(True)
+                        checkbox.blockSignals(False)
+                        triangle_panel.cursor_states[cursor_type] = True
+                        print(f"🎯 CONSOLE A: Auto-enabled {cursor_type} cursor when selected")
+
+            print(f"🎯 CONSOLE A: Selected {cursor_type} cursor for control")
+        else:
+            print(f"⚠️ CONSOLE A: Cursor {cursor_type} not found in triangle system")
         
     def onModeDropdownChanged(self, mode_text):
         """Handle mode dropdown change"""
-        # Always use channels regardless of cursor/channel mode
-        self.target_dropdown.clear()
-        self.target_dropdown.addItems(["Channel 1", "Channel 2", "Channel 3", "Channel 4"])
-        
+        # Update control mode
         self.control_mode = mode_text.lower().replace(" ", "_")
+
+        # Update target dropdown based on mode
+        if self.control_mode == "none":
+            # None mode - no target needed
+            self.target_dropdown.clear()
+            self.target_dropdown.addItems(["No Target"])
+            self.target_dropdown.setEnabled(False)
+        elif self.control_mode.startswith("cursor_"):
+            # Triangle cursor modes don't need target channel selection
+            self.target_dropdown.clear()
+            self.target_dropdown.addItems(["Triangle Cursors"])
+            self.target_dropdown.setEnabled(False)  # Disable since not needed
+
         self.updateKnobValueDisplay()
+
+        # When selecting a triangle cursor mode, ensure the cursor is visible
+        if self.control_mode.startswith("cursor_"):
+            cursor_type = self.control_mode.replace("cursor_", "").upper()
+            self.ensureTriangleCursorVisible(cursor_type)
         
     def onTargetDropdownChanged(self, target_text):
         """Handle SCP target dropdown changes"""
@@ -2159,62 +2523,70 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
     def onChannelChanged(self, channel):
         """Handle channel selection changes"""
         print(f"Channel changed to: {channel}")
+
+        # Update channel enable states based on selection
         channel_idx = self.getSelectedChannelIndex()
-        for i in range(4):
-            self.scope_display.setChannelEnabled(i, i == channel_idx)
-        if hasattr(self, 'backend_manager') and self.backend_manager:
-            self.backend_manager.set_trigger_channel(channel_idx)
-            print(f"✅ TRIGGER: Source set to CH{channel_idx+1}")
+
+        if channel_idx == -1:  # "None" selected
+            print("🔧 TRIGGER: None channel selected - disabling trigger")
+            # Disable trigger when no specific channel is selected
+            self.trigger_system.toggle_global_trigger(False)
+            print("🔧 TRIGGER: Disabled due to None channel selection")
         else:
-            print("⚠️ TRIGGER: Backend manager not available")
-        self.updateTimeDivisionForSelectedChannel()
+            print(f"🔧 TRIGGER: Channel {channel_idx+1} selected as trigger source")
+            # Set trigger source to selected channel
+            trigger_source_message = self.trigger_system.set_trigger_source(channel_idx)
+            print(f"Trigger source updated: {trigger_source_message}")
+
+            # Only enable trigger if BOTH channel and mode are selected (not "None")
+            current_mode = self.mode_combo.currentText()
+            if current_mode != "None":
+                print(f"🔧 TRIGGER: Both channel ({channel}) and mode ({current_mode}) selected - enabling trigger")
+                self.trigger_system.toggle_global_trigger(True)
+            else:
+                print(f"🔧 TRIGGER: Channel selected but mode is None - trigger remains disabled")
+
+        # IMPORTANT: Trigger channel selection does NOT affect channel visibility
+        # Channel visibility is controlled independently by the channel toggle buttons
+        print("🔧 DISPLAY: Trigger channel selection does not affect channel visibility - controlled by channel buttons")
+
+    def onChannelToggleButtonChanged(self, channel_idx, checked):
+        """Handle channel toggle button changes and synchronize with corner controls"""
+        print(f"🔘 CHANNEL BUTTON: CH{channel_idx+1} toggle button changed to {'ON' if checked else 'OFF'}")
+
+        # Update display channel enabled state
+        self.scope_display.setChannelEnabled(channel_idx, checked)
+
+        # Synchronize with corner controls (the channel buttons in the display corner)
+        if hasattr(self.scope_display, 'corner_controls'):
+            self.scope_display.corner_controls['channel_toggles'][channel_idx] = checked
+            print(f"🔘 CORNER CONTROL: CH{channel_idx+1} corner control synchronized to {'ON' if checked else 'OFF'}")
+
+        # Force display update to reflect the change
+        self.scope_display.update()
+
+        print(f"🔘 CHANNEL: CH{channel_idx+1} is now {'visible' if checked else 'hidden'} in the plot")
+
+    def onCornerControlChanged(self, channel_idx, enabled):
+        """Handle corner control changes and synchronize with main channel toggle buttons"""
+        print(f"🔘 CORNER CONTROL: CH{channel_idx+1} corner control changed to {'ON' if enabled else 'OFF'}")
+
+        # Synchronize with main channel toggle buttons
+        if hasattr(self, 'channel_toggle_buttons') and channel_idx < len(self.channel_toggle_buttons):
+            # Temporarily disconnect the signal to prevent loops
+            button = self.channel_toggle_buttons[channel_idx]
+            button.blockSignals(True)
+            button.setChecked(enabled)
+            button.blockSignals(False)
+            print(f"🔘 MAIN BUTTON: CH{channel_idx+1} main toggle button synchronized to {'ON' if enabled else 'OFF'}")
+
+        print(f"🔘 SYNC: CH{channel_idx+1} corner control and main button are now synchronized")
+
+        # Update terminal display to reflect channel change
         self.updateTerminalDisplay()
         
-    def updateTimeDivisionForSelectedChannel(self):
-        """Update time division knob to reflect the selected channel's time division"""
-        if not hasattr(self, 'channel_time_div'):
-            self.channel_time_div = [1.0] * 4  # Initialize per-channel time divisions
-            
-        current_channel_idx = self.getSelectedChannelIndex()
-        selected_channel_time_div = self.channel_time_div[current_channel_idx]
-        
-        # Convert the selected channel's time division back to knob value
-        # Reverse the calculation from onTimebaseChanged
-        time_div_ms = selected_channel_time_div  # This is in ms
-        time_div_seconds = time_div_ms / 1000.0
-        
-        # Find the range that this time division belongs to
-        # We need to find which range multiplier (10^range) gives us this time division
-        base_time_div = time_div_seconds * 1000.0  # Convert back to ms for base calculation
-        
-        # Find the range by checking which power of 10 gives us the base time division
-        if base_time_div > 0:
-            # Calculate the range from the base time division
-            # base_time_div = knob_value/100 * 10 * (10^range)
-            # So: range = log10(base_time_div / (knob_value/100 * 10))
-            # For now, let's use a simpler approach and find the range that fits
-            for test_range in range(-3, 4):  # Check all possible ranges
-                test_base = base_time_div / (10 ** test_range)
-                if 0 <= test_base <= 10:  # Base should be between 0-10
-                    self.time_div_range = test_range
-                    self.time_div_base = test_base
-                    # Convert base to knob value (0-100)
-                    knob_value = (test_base / 10.0) * 100.0
-                    self.timebase_knob_widget.setValue(knob_value)
-                    
-                    # Update the display
-                    formatted_time_div = f"{time_div_seconds:.2e}s"
-                    self.timebase_value_label.setText(f"Time div.: {formatted_time_div}")
-                    print(f"Updated time division knob for CH{current_channel_idx + 1}: {formatted_time_div}")
-                    return
-        
-        # If we can't find a match, use default values
-        self.time_div_range = 0
-        self.time_div_base = 1.0
-        self.timebase_knob_widget.setValue(10.0)  # Default to 10% knob value
-        self.timebase_value_label.setText("Time div.: 1.00e-03s")
-        print(f"Using default time division for CH{current_channel_idx + 1}")
-        
+
+
     def enableMultiChannelView(self, enable_all=True):
         """Enable multi-channel view mode"""
         if enable_all:
@@ -2279,24 +2651,18 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
                 self.enableMultiChannelView(enable_all=False)
                 print("Single-channel view enabled")
             elif command == "trigger enable":
-                if hasattr(self, 'backend_manager') and self.backend_manager:
-                 self.backend_manager.set_global_trigger(enabled=True)
-                print("✅ Global trigger enabled")
-            else:
-                print("⚠️ Backend manager not available")
-        elif command == "trigger disable":
-            if hasattr(self, 'backend_manager') and self.backend_manager:
-                self.backend_manager.set_global_trigger(enabled=False)
-                print("❌ Global trigger disabled")
-            else:
-                print("⚠️ Backend manager not available")
-        elif command == "help":
+                self.trigger_system.toggle_global_trigger(True)
+                print("Global trigger enabled")
+            elif command == "trigger disable":
+                self.trigger_system.toggle_global_trigger(False)
+                print("Global trigger disabled")
+            elif command == "help":
                 print("Available commands: config, reload, multichannel, singlechannel, trigger enable, trigger disable, help")
-        else:
+            else:
                 print(f"Unknown command: {command}")
                 
-                self.command_input.clear()
-                self.updateTerminalDisplay()
+            self.command_input.clear()
+            self.updateTerminalDisplay()
             
     def openConfigurationDialog(self):
         """Open the configuration dialog"""
@@ -2406,6 +2772,10 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
                     # Connect the signal to the slot
                     self.backend_manager.data_updated.connect(self.scope_display.onBackendDataUpdated)
                     print("📡 SIGNAL PIPELINE: Connected backend dataUpdated signal to display slot")
+
+                    # Connect signal to main window for math calculations
+                    self.backend_manager.data_updated.connect(self.onBackendDataUpdated)
+                    print("📡 SIGNAL PIPELINE: Connected backend dataUpdated signal to main window")
                 else:
                     print("⚠️ WARNING: Signal-slot pipeline not available (missing signal or slot methods)")
                     
@@ -2471,11 +2841,11 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             print(f"Error checking configuration file changes: {e}")
     
     def reloadConfiguration(self):
-        """Reload configuration using unified config system"""
+        """Reload configuration from file and apply changes"""
         try:
-            print("🔄 Reloading configuration using unified system...")
+            print("🔄 Reloading configuration from file...")
             
-            # Reload configuration using the centralized config manager
+            # Reload configuration using the config manager
             self.config_manager.reload()
             config = self.config_manager.get_config()
             
@@ -2483,14 +2853,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
                 print("❌ Failed to reload configuration")
                 return False
             
-            print(f"✅ Configuration reloaded from centralized manager")
-            
-            # Reload backend configuration using unified system
-            if hasattr(self, 'backend_manager') and self.backend_manager:
-                self.backend_manager.load_config()  # Use unified config system
-                print("✅ Backend configuration reloaded using unified system")
-            else:
-                print("⚠️ Backend manager not available")
+            print(f"✅ Configuration reloaded")
             
             # Apply the reloaded configuration to data source manager
             self.applyConfigurationToDataSource()
@@ -2504,7 +2867,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             # Update terminal display to reflect changes
             self.updateTerminalDisplay()
             
-            print("✅ Unified configuration reload completed successfully")
+            print("✅ Configuration reload completed successfully")
             return True
             
         except Exception as e:
@@ -3036,69 +3399,68 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         """Update the knob value display"""
         value = self.control_knob_widget.getValue()
         mode_text = self.mode_dropdown.currentText()
-        self.knob_value_label.setText(f"{mode_text}: {value:.1f}")
+
+        # Handle different control modes
+        if self.control_mode == "none":
+            self.knob_value_label.setText("None: No Control")
+        elif self.control_mode.startswith("cursor_"):
+            # Show position in divisions for cursor modes
+            position = (value / 100.0) * 5.0  # Convert to divisions
+            self.knob_value_label.setText(f"{mode_text}: {position:.2f} div")
+        else:
+            self.knob_value_label.setText(f"{mode_text}: {value:.1f}")
     
+    def initializeTriggerSystem(self):
+        """Initialize trigger system with proper default settings"""
+        try:
+            print("🔧 TRIGGER: Initializing trigger system...")
+
+            # Set trigger to Auto mode by default (but don't enable yet)
+            self.trigger_system.set_global_trigger_mode('Auto')
+
+            # Start with trigger DISABLED to match UI "None" defaults
+            self.trigger_system.toggle_global_trigger(False)
+
+            # Set trigger source to channel 0 (CH1) for when it gets enabled
+            self.trigger_system.set_trigger_source(0)
+
+            # Set trigger level to 50% (center)
+            self.trigger_system.set_global_trigger_level(50)
+
+            # Set trigger edge to Rising
+            self.trigger_system.set_global_trigger_edge('↑')
+
+            print("✅ TRIGGER: System initialized - Auto mode ready, trigger disabled (matches UI None defaults)")
+
+        except Exception as e:
+            print(f"❌ TRIGGER: Error initializing trigger system: {e}")
+            import traceback
+            traceback.print_exc()
+
     def initializeDisplays(self):
         """Initialize all display elements"""
         # Initialize DPI manager after QApplication is created
         dpi_manager.initialize()
-        
+
         # Load fonts
         global FONTS
         FONTS = load_fonts()
-        
+
         # Update initial display values
         self.updateKnobValueDisplay()
-        
+
         # Start with default SCP mode
-        self.control_mode = "cursor_x"
-        
-        # ULTRA-THREADING SYSTEM INTEGRATION
-        self.initializeUltraThreading()
+        self.control_mode = "none"
+
+
     
-    def initializeUltraThreading(self):
-        """Initialize ultra-high performance threading system for zero-lag response"""
-        print("Initializing Ultra-Threading System for maximum performance...")
-        ultra_thread_manager.threads['nit_updater'].nitUpdated.connect(self.onRealTimeNITUpdate)
-        ultra_thread_manager.threads['control_panel'].controlUpdated.connect(self.onControlPanelUpdate)
-        ultra_thread_manager.start_all_threads()
-        # Ensure NIT updater is running
-        if not hasattr(self, 'measurement_timer') or not self.measurement_timer.isActive():
-             self.setupRealTimeMeasurements()
-        print("Ultra-Threading System initialized: 8 threads active for professional-grade performance")
-    
-    def onRealTimeNITUpdate(self, measurement_data):
-        """Handle real-time NIT updates at 60 FPS (vs previous 5 FPS)"""
-        print(f"[DEBUG] onRealTimeNITUpdate: {measurement_data}")
-        if hasattr(self, 'measurements_display'):
-            measurements_text = self.formatMeasurementsForNIT(measurement_data)
-            self.measurements_display.setText(measurements_text)
-            self.measurements_display.update()
-        if hasattr(self, 'system_display'):
-            system_text = self.formatSystemStatsForNIT()
-            self.system_display.setText(system_text)
-            self.system_display.update()
-    
-    def onControlPanelUpdate(self, control_action):
-        """Handle immediate control panel updates at 120 FPS"""
-        # Process control changes with zero lag
-        control_type = control_action.get('type', '')
-        control_id = control_action.get('id', '')
-        value = control_action.get('value', 0)
-        
-        # Route control updates based on type
-        if control_type == 'knob':
-            self.processKnobUpdate(control_id, value)
-        elif control_type == 'dropdown':
-            self.processDropdownUpdate(control_id, value)
-        elif control_type == 'button':
-            self.processButtonUpdate(control_id, value)
+
     
     def setupRealTimeMeasurements(self):
         """Setup real-time measurement generation for NIT thread"""
         if not hasattr(self, 'measurement_timer'):
             self.measurement_timer = QTimer()
-            self.measurement_timer.timeout.connect(self.generateMeasurementData)
+        self.measurement_timer.timeout.connect(self.generateMeasurementData)
         if not self.measurement_timer.isActive():
             self.measurement_timer.start(16)  # 60 FPS measurement generation
         print("Measurement timer started for NIT updates")
@@ -3106,20 +3468,20 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
     def generateMeasurementData(self):
         """Generate measurement data for real-time NIT updates"""
         print("[DEBUG] generateMeasurementData called")
-        if hasattr(self.scope_display, 'waveform_data') and len(self.scope_display.waveform_data) > 0:
-            measurements = self.calculateCurrentMeasurements()
-            print(f"[DEBUG] Measurements generated: {measurements}")
-            ultra_thread_manager.threads['nit_updater'].queue_measurements(measurements)
+        if hasattr(self.scope_display, 'waveform_data') and self.scope_display.waveform_data:
+            self.measurement_manager.calculate_measurements(self.scope_display.waveform_data)
         else:
             print("[DEBUG] No waveform data available for measurements")
             # Show 'No Data' in panel
             self.measurements_display.setText("MEASUREMENTS\nNo Data")
-            self.system_display.setText("SYSTEM STATUS\nNo Data")
+            self.system_display.setPlainText("SYSTEM STATUS\nNo Data")
             self.measurements_display.update()
             self.system_display.update()
     
-    def formatMeasurementsForNIT(self, measurement_data):
+    def formatMeasurementsForNIT(self):
         """Format measurement data for NIT terminal display"""
+        if hasattr(self,"data") and len(self.data) > 4:
+            measurement_data = self.calculateCurrentMeasurements
         frequency = measurement_data.get('frequency', 0.0)
         vmax = measurement_data.get('vmax', 0.0)
         vmin = measurement_data.get('vmin', 0.0)
@@ -3153,50 +3515,67 @@ Uptime: {stats.get('uptime', 0):.1f}s"""
         return system_text
     
     def calculateCurrentMeasurements(self):
-        """Calculate current measurements using backend"""
+        """Calculate measurements from current waveform data"""
+        if not hasattr(self.scope_display, 'waveform_data') or not self.scope_display.waveform_data:
+            return self.current_measurements
+        
+        # Extract Y values from waveform data
+        y_values = [y for _, y in self.scope_display.waveform_data]
+        
+        if len(y_values) == 0:
+            return self.current_measurements
+        
+        # Calculate basic measurements
+        if hasattr(self, "data") and len(self.data) > 4:
+            y_values = np.array(self.data)
+            vmax = float(np.max(y_values))
+            vmin = float(np.min(y_values))
+            vpp = vmax - vmin
+            vavg = float(np.mean(y_values))
+            vrms = float(np.sqrt(np.mean(y_values**2)))
+            
+            self.current_measurements.update({
+                'vmax': vmax,
+                'vmin': vmin,
+                'vpp': vpp,
+                'vrms': vrms,
+                'vavg': vavg
+            })
+        else:
+            #no valid data
+            self.current_measurements.update({
+                'vmax': 0.0,
+                'vmin': 0.0,
+                'vpp': 0.0,
+                'vrms': 0.0,
+                'vavg': 0.0
+            })  
+
+        # Calculate frequency using FFT
         try:
-            measurements = {}
+            fft_data = np.fft.fft(y_values)
+            freqs = np.fft.fftfreq(len(y_values), d=1.0/1000)  # 1kHz sampling rate
+            positive_freqs = freqs[freqs > 0]
+            positive_magnitudes = np.abs(fft_data[freqs > 0])
             
-            # Get measurements from backend
-            if hasattr(self, 'backend_manager') and self.backend_manager:
-                measurements = self.backend_manager.get_all_measurements()
-                print(f"✅ MEASUREMENTS: Retrieved from backend - {len(measurements)} channels")
+            if len(positive_magnitudes) > 0:
+                peak_idx = np.argmax(positive_magnitudes)
+                frequency = positive_freqs[peak_idx] if peak_idx < len(positive_freqs) else 0.0
             else:
-                print("⚠️ MEASUREMENTS: Backend not available, using fallback")
-                # Fallback: calculate basic measurements from display data
-                for i in range(4):  # 4 channels
-                    if hasattr(self.scope_display, 'channel_waveforms') and i < len(self.scope_display.channel_waveforms):
-                        channel_data = self.scope_display.channel_waveforms[i]
-                        if channel_data:
-                            # Extract voltage values
-                            voltages = [v for _, v in channel_data]
-                            if voltages:
-                                vmax = max(voltages)
-                                vmin = min(voltages)
-                                vpp = vmax - vmin
-                                vrms = np.sqrt(np.mean(np.square(voltages)))
-                                
-                                measurements[f'ch{i+1}'] = {
-                                    'vmax': vmax, 'vmin': vmin, 'vpp': vpp, 'vrms': vrms,
-                                    'vavg': np.mean(voltages), 'frequency': 0.0, 'period': 0.0,
-                                    'duty_cycle': 0.0, 'rise_time': 0.0, 'fall_time': 0.0
-                                }
-            
-            return measurements
-            
-        except Exception as e:
-            print(f"❌ MEASUREMENTS: Error calculating measurements: {e}")
-            return {}
+                frequency = 0.0
+        except Exception:
+            frequency = 0.0
+        
+        return {
+            'frequency': frequency,
+            'vmax': vmax,
+            'vmin': vmin,
+            'vpp': vpp,
+            'vrms': vrms,
+            'vavg': vavg
+        }
     
-    def processKnobUpdate(self, knob_id, value):
-        """Process knob updates with immediate response"""
-        # Handle knob updates based on ID
-        pass
-    
-    def processDropdownUpdate(self, dropdown_id, value):
-        """Process dropdown updates with immediate response"""
-        # Handle dropdown updates based on ID
-        pass
+
     
     
     
@@ -3204,136 +3583,45 @@ Uptime: {stats.get('uptime', 0):.1f}s"""
     
     
     def toggleRunStop(self):
-        """Toggle run/stop state for REAL DATA ACQUISITION (not just demo waveforms)"""
-        print(f"🔴 RUN/STOP: Button toggled - checked={self.run_stop_btn.isChecked()}")
-        
-        if self.run_stop_btn.isChecked():
+        """Pause/resume both plotting and data acquisition."""
+        is_checked = self.run_stop_btn.isChecked()
+        print(f"🔴 RUN/STOP: Button toggled - checked={is_checked}")
+
+        if is_checked:
+            # --- RESUME ---
             self.run_stop_btn.setText("STOP")
             self.is_running = True
-            print(f"🟢 STARTING DATA ACQUISITION...")
-            
-            # CRITICAL FIX: Reload configuration before starting data acquisition
-            print("🔄 Reloading configuration before starting acquisition...")
-            self.forceConfigurationReload()
-            
-            # Start REAL data acquisition - use the improved timer methods
-            acquisition_started = False
-            
-            if hasattr(self.scope_display, 'startAcquisition'):
-                # Use new improved method
-                started = self.scope_display.startAcquisition()
-                if started:
-                    print(f"🟢 STARTED: Data acquisition using improved method")
-                    acquisition_started = True
-                else:
-                    print(f"🟢 ALREADY RUNNING: Data acquisition")
-                    acquisition_started = True
-            elif hasattr(self.scope_display, 'data_timer'):
-                if not self.scope_display.data_timer.isActive():
-                    self.scope_display.data_timer.start(100)  # 10 FPS update rate
-                    print(f"🟢 STARTED: PyQtGraph data timer (10 FPS)")
-                    acquisition_started = True
-                else:
-                    print(f"🟢 ALREADY RUNNING: PyQtGraph data timer")
-                    acquisition_started = True
-            
-            # For backward compatibility with original display
-            if hasattr(self.scope_display, 'timer') and hasattr(self.scope_display.timer, 'start'):
-                try:
-                    self.scope_display.timer.start()
-                    print(f"🟢 STARTED: Display animation timer")
-                    acquisition_started = True
-                except Exception as e:
-                    print(f"⚠️ Could not start display timer: {e}")
-            
-            if hasattr(self.scope_display, 'data_generation_timer'):
-                try:
-                    self.scope_display.data_generation_timer.start()
-                    print(f"🟢 STARTED: Data generation timer")
-                except Exception as e:
-                    print(f"⚠️ Could not start data generation timer: {e}")
-            
-            # Connect backend to display first
-            self.connectBackendToDisplay()
-            
-            # Enable backend data integration
-            if hasattr(self.scope_display, 'enableBackendData'):
-                try:
-                    self.scope_display.enableBackendData()
-                    print(f"🟢 ENABLED: Backend data integration")
-                except Exception as e:
-                    print(f"⚠️ Could not enable backend data: {e}")
-            
-            # Force immediate data refresh for all assigned channels
-            if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'channel_manager'):
-                for ch in range(4):
-                    try:
-                        source_type = self.backend_manager.channel_manager.get_channel_source_type(ch)
-                        if source_type != 'demo' and source_type != 'unassigned':
-                            print(f"🟢 REAL DATA: CH{ch+1} source type: {source_type}")
-                            # Enable channel in display
-                            if hasattr(self.scope_display, 'setChannelEnabled'):
-                                self.scope_display.setChannelEnabled(ch, True)
-                                print(f"🟢 ENABLED: CH{ch+1} in display")
-                    except Exception as e:
-                        print(f"⚠️ Error configuring CH{ch+1}: {e}")
-            
-            if acquisition_started:
-                print(f"✅ DATA ACQUISITION SUCCESSFULLY STARTED")
-            else:
-                print(f"⚠️ DATA ACQUISITION FAILED TO START")
-                
+            print(f"🟢 RESUMING PLOTTING & DATA ACQUISITION...")
+
+            # Resume backend data acquisition
+            if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'timer') and not self.backend_manager.timer.isActive():
+                self.backend_manager.timer.start()
+
+            # Resume display plotting
+            if isinstance(self.scope_display, PyQtGraphOscilloscopeDisplay):
+                self.scope_display.startAcquisition()
+            elif isinstance(self.scope_display, ResponsiveOscilloscopeDisplay):
+                self.scope_display.is_paused = False
+                if not self.scope_display.timer.isActive():
+                    self.scope_display.timer.start(50)
         else:
+            # --- PAUSE ---
             self.run_stop_btn.setText("RUN")
             self.is_running = False
-            print(f"🔴 STOPPING DATA ACQUISITION...")
-            
-            # Stop ALL data acquisition - use improved timer methods
-            acquisition_stopped = False
-            
-            if hasattr(self.scope_display, 'stopAcquisition'):
-                # Use new improved method
-                stopped = self.scope_display.stopAcquisition()
-                if stopped:
-                    print(f"🔴 STOPPED: Data acquisition using improved method")
-                    acquisition_stopped = True
-                else:
-                    print(f"🔴 ALREADY STOPPED: Data acquisition")
-                    acquisition_stopped = True
-            elif hasattr(self.scope_display, 'data_timer'):
-                if self.scope_display.data_timer.isActive():
-                    self.scope_display.data_timer.stop()
-                    print(f"🔴 STOPPED: PyQtGraph data timer")
-                    acquisition_stopped = True
-                else:
-                    print(f"🔴 ALREADY STOPPED: PyQtGraph data timer")
-                    acquisition_stopped = True
-            
-            # For backward compatibility with original display
-            if hasattr(self.scope_display, 'timer') and hasattr(self.scope_display.timer, 'stop'):
-                try:
+            print(f"⏸️ PAUSING PLOTTING & DATA ACQUISITION...")
+
+            # Pause backend data acquisition
+            if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'timer') and self.backend_manager.timer.isActive():
+                self.backend_manager.timer.stop()
+
+            # Pause display plotting
+            if isinstance(self.scope_display, PyQtGraphOscilloscopeDisplay):
+                self.scope_display.stopAcquisition()
+            elif isinstance(self.scope_display, ResponsiveOscilloscopeDisplay):
+                self.scope_display.is_paused = True
+                if self.scope_display.timer.isActive():
                     self.scope_display.timer.stop()
-                    print(f"🔴 STOPPED: Display animation timer")
-                    acquisition_stopped = True
-                except Exception as e:
-                    print(f"⚠️ Could not stop display timer: {e}")
-            
-            if hasattr(self.scope_display, 'data_generation_timer'):
-                try:
-                    self.scope_display.data_generation_timer.stop()
-                    print(f"🔴 STOPPED: Data generation timer")
-                except Exception as e:
-                    print(f"⚠️ Could not stop data generation timer: {e}")
-            
-            if acquisition_stopped:
-                print(f"✅ DATA ACQUISITION SUCCESSFULLY STOPPED")
-            else:
-                print(f"⚠️ DATA ACQUISITION FAILED TO STOP")
-            
-            print(f"🔴 DATA ACQUISITION STOPPED")
-        
-        # Throttled update instead of immediate
-        self.scheduleTerminalUpdate()
+
     
     def clearDisplay(self):
         """Clear the oscilloscope display"""
@@ -3344,47 +3632,295 @@ Uptime: {stats.get('uptime', 0):.1f}s"""
         
         # Update terminal to reflect cleared state
         self.updateTerminalDisplay()
+
     
-    def toggleMeasure(self):
-        """Toggle measurement display and show popup for selected channel"""
-        print("🔍 MEASURE button clicked - showing measurement dialog for selected channel")
+    def calculateMeasurements(self, channel_data, channel_idx):
+        """Calculate signal measurements from waveform data"""
         try:
-            selected_channel_text = self.channel_combo.currentText()
-            print(f"🔍 MEASURE: Selected channel from Console A: {selected_channel_text}")
-            if "Channel 1" in selected_channel_text:
-                channel_idx = 0
-            elif "Channel 2" in selected_channel_text:
-                channel_idx = 1
-            elif "Channel 3" in selected_channel_text:
-                channel_idx = 2
-            elif "Channel 4" in selected_channel_text:
-                channel_idx = 3
-            else:
-                channel_idx = 0
-                print(f"⚠️ MEASURE: Could not parse channel, defaulting to Channel 1")
-            print(f"🔍 MEASURE: Showing measurements for CH{channel_idx + 1} (index {channel_idx})")
-            # Get data for the selected channel
-            if hasattr(self.scope_display, 'channel_waveforms') and len(self.scope_display.channel_waveforms) > channel_idx:
-                channel_waveform = self.scope_display.channel_waveforms[channel_idx]
-                if hasattr(channel_waveform, 'get_data'):
-                    waveform_data = channel_waveform.get_data()
-                    channel_data = [y for _, y in waveform_data]
-                elif isinstance(channel_waveform, list) and len(channel_waveform) > 0:
-                    channel_data = [y for _, y in channel_waveform]
-                else:
-                    channel_data = None
-            else:
-                channel_data = None
-            # Get sampling rate and vdiv
-            config = self.config_manager.get_config()
-            channel_config = config.get('channels', {}).get(f'channel_{channel_idx}', {})
-            sampling_rate = int(channel_config.get('sampling_rate', 8000))
-            vdiv = float(channel_config.get('voltage_div', 1.0))
-            # Show the measurement dialog
-            dialog = SignalMeasurementsDialog(channel_data, sampling_rate, vdiv, self)
-            dialog.exec_()
+            if channel_data is None or len(channel_data) == 0:
+                return {
+                    'vmax': 0.0, 'vmin': 0.0, 'vpp': 0.0, 
+                    'vrms': 0.0, 'vavg': 0.0, 'frequency': 0.0, 'amplitude': 0.0
+                }
+            
+            # Convert to numpy array and ensure it's 1D
+            data = np.array(channel_data).flatten()
+            
+            # Basic voltage measurements
+            vmax = float(np.max(data))
+            vmin = float(np.min(data))
+            vpp = vmax - vmin  # Peak-to-peak voltage
+            vavg = float(np.mean(data))  # Average voltage
+            vrms = float(np.sqrt(np.mean(data**2)))  # RMS voltage
+            amplitude = vpp / 2.0  # Amplitude (half of peak-to-peak)
+            
+            # Frequency calculation using zero crossings
+            frequency = 0.0
+            try:
+                # Get sampling rate
+                sampling_rate = getattr(self, 'sampling_rate', 1000000)  # Default 1MHz
+                if sampling_rate <= 0:
+                    sampling_rate = 1000000
+                
+                # Remove DC component for better frequency detection
+                data_ac = data - vavg
+                
+                # Find zero crossings (positive going)
+                zero_crossings = []
+                for i in range(1, len(data_ac)):
+                    if data_ac[i-1] <= 0 and data_ac[i] > 0:
+                        zero_crossings.append(i)
+                
+                # Calculate frequency from zero crossings
+                if len(zero_crossings) >= 2:
+                    # Calculate average period between zero crossings
+                    periods = []
+                    for i in range(1, len(zero_crossings)):
+                        period_samples = zero_crossings[i] - zero_crossings[i-1]
+                        period_time = period_samples / sampling_rate
+                        periods.append(period_time)
+                    
+                    if periods:
+                        avg_period = np.mean(periods)
+                        frequency = 1.0 / avg_period if avg_period > 0 else 0.0
+                
+                # Alternative frequency calculation using FFT for better accuracy
+                if frequency == 0.0 and len(data) > 32:
+                    try:
+                        # Apply window function to reduce spectral leakage
+                        windowed_data = data_ac * np.hanning(len(data_ac))
+                        
+                        # Compute FFT
+                        fft = np.fft.fft(windowed_data)
+                        freqs = np.fft.fftfreq(len(windowed_data), 1/sampling_rate)
+                        
+                        # Find peak frequency (ignore DC component)
+                        magnitude = np.abs(fft)
+                        positive_freqs = freqs[:len(freqs)//2]
+                        positive_magnitude = magnitude[:len(magnitude)//2]
+                        
+                        if len(positive_magnitude) > 1:
+                            # Find the frequency with maximum magnitude (excluding DC)
+                            peak_idx = np.argmax(positive_magnitude[1:]) + 1
+                            frequency = abs(positive_freqs[peak_idx])
+                    except:
+                        pass  # Fall back to zero crossing method
+                        
+            except Exception as e:
+                print(f"⚠️ Error calculating frequency: {e}")
+                frequency = 0.0
+            
+            measurements = {
+                'vmax': vmax,
+                'vmin': vmin,
+                'vpp': vpp,
+                'vrms': vrms,
+                'vavg': vavg,
+                'frequency': frequency,
+                'amplitude': amplitude
+            }
+            
+            return measurements
+            
         except Exception as e:
-            print(f"❌ MEASURE: Error showing measurement dialog: {e}")
+            print(f"❌ Error in calculateMeasurements: {e}")
+            return {
+                'vmax': 0.0, 'vmin': 0.0, 'vpp': 0.0, 
+                'vrms': 0.0, 'vavg': 0.0, 'frequency': 0.0, 'amplitude': 0.0
+            }
+
+    def calculateMeasurementsFromVoltageData(self, voltage_array, time_array, channel_key):
+        """Calculate signal measurements from voltage and time data arrays"""
+        try:
+            if voltage_array is None or len(voltage_array) == 0:
+                return {
+                    'vmax': 0.0, 'vmin': 0.0, 'vpp': 0.0, 
+                    'vrms': 0.0, 'vavg': 0.0, 'frequency': 0.0, 'amplitude': 0.0
+                }
+            
+            # Ensure voltage_array is a numpy array
+            voltage_data = np.array(voltage_array).flatten()
+            
+            # Basic voltage measurements
+            vmax = float(np.max(voltage_data))
+            vmin = float(np.min(voltage_data))
+            vpp = vmax - vmin  # Peak-to-peak voltage
+            vavg = float(np.mean(voltage_data))  # Average voltage
+            vrms = float(np.sqrt(np.mean(voltage_data**2)))  # RMS voltage
+            amplitude = vpp / 2.0  # Amplitude (half of peak-to-peak)
+            
+            # Frequency calculation
+            frequency = 0.0
+            try:
+                if time_array is not None and len(time_array) > 1:
+                    # Use time array for accurate frequency calculation
+                    time_data = np.array(time_array).flatten()
+                    sampling_rate = 1.0 / (time_data[1] - time_data[0]) if len(time_data) > 1 else 1000000
+                else:
+                    # Default sampling rate if no time data
+                    sampling_rate = 1000000  # 1MHz default
+                
+                # Remove DC component for better frequency detection
+                voltage_ac = voltage_data - vavg
+                
+                # Find zero crossings (positive going)
+                zero_crossings = []
+                for i in range(1, len(voltage_ac)):
+                    if voltage_ac[i-1] <= 0 and voltage_ac[i] > 0:
+                        zero_crossings.append(i)
+                
+                # Calculate frequency from zero crossings
+                if len(zero_crossings) >= 2:
+                    # Calculate average period between zero crossings
+                    periods = []
+                    for i in range(1, len(zero_crossings)):
+                        period_samples = zero_crossings[i] - zero_crossings[i-1]
+                        period_time = period_samples / sampling_rate
+                        periods.append(period_time)
+                    
+                    if periods:
+                        avg_period = np.mean(periods)
+                        frequency = 1.0 / avg_period if avg_period > 0 else 0.0
+                
+                # Alternative frequency calculation using FFT for better accuracy
+                if frequency == 0.0 and len(voltage_data) > 32:
+                    try:
+                        # Apply window function to reduce spectral leakage
+                        windowed_data = voltage_ac * np.hanning(len(voltage_ac))
+                        
+                        # Compute FFT
+                        fft = np.fft.fft(windowed_data)
+                        freqs = np.fft.fftfreq(len(windowed_data), 1/sampling_rate)
+                        
+                        # Find peak frequency (ignore DC component)
+                        magnitude = np.abs(fft)
+                        positive_freqs = freqs[:len(freqs)//2]
+                        positive_magnitude = magnitude[:len(magnitude)//2]
+                        
+                        if len(positive_magnitude) > 1:
+                            # Find the frequency with maximum magnitude (excluding DC)
+                            peak_idx = np.argmax(positive_magnitude[1:]) + 1
+                            frequency = abs(positive_freqs[peak_idx])
+                    except:
+                        pass  # Fall back to zero crossing method
+                        
+            except Exception as e:
+                print(f"⚠️ Error calculating frequency for CH{channel_key}: {e}")
+                frequency = 0.0
+            
+            measurements = {
+                'vmax': vmax,
+                'vmin': vmin,
+                'vpp': vpp,
+                'vrms': vrms,
+                'vavg': vavg,
+                'frequency': frequency,
+                'amplitude': amplitude
+            }
+            
+            return measurements
+            
+        except Exception as e:
+            print(f"❌ Error in calculateMeasurementsFromVoltageData for CH{channel_key}: {e}")
+            return {
+                'vmax': 0.0, 'vmin': 0.0, 'vpp': 0.0, 
+                'vrms': 0.0, 'vavg': 0.0, 'frequency': 0.0, 'amplitude': 0.0
+            }
+
+    def toggleMeasure(self):
+        """Calculate and display measurements for all currently plotted channels"""
+        print("🔍 MEASURE button clicked - calculating measurements for all plotted channels")
+        
+        try:
+            # Get data directly from the display system (scope_display)
+            all_channel_measurements = {}
+            
+            if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'data_source_manager'):
+                # Get the current display data from the backend
+                try:
+                    display_data = self.scope_display.data_source_manager.get_display_data()
+                    channels_data = display_data.get('channels', {})
+                    
+                    print(f"🔍 Found {len(channels_data)} channels in display data")
+                    print(f"🔍 Available channels: {list(channels_data.keys())}")
+                    
+                    # Process each channel that has data
+                    for ch_key, channel_data in channels_data.items():
+                        if ch_key == 'math':  # Skip math channel for now
+                            continue
+
+                        # Convert channel key to index for display visibility check
+                        try:
+                            ch_idx = int(ch_key)  # ch_key should be 0, 1, 2, 3
+                        except (ValueError, TypeError):
+                            print(f"⚠️ Invalid channel key: {ch_key}")
+                            continue
+
+                        # CRITICAL FIX: Check if channel is visible in the plotting window
+                        is_visible_in_plot = False
+                        if hasattr(self.scope_display, 'channel_enabled') and ch_idx < len(self.scope_display.channel_enabled):
+                            is_visible_in_plot = self.scope_display.channel_enabled[ch_idx]
+
+                        # Get voltage and time data
+                        voltage_data = channel_data.get('voltage_data', [])
+                        time_data = channel_data.get('time_data', [])
+                        backend_enabled = channel_data.get('enabled', False)
+
+                        # Only measure channels that are BOTH backend-enabled AND visible in plot
+                        if backend_enabled and is_visible_in_plot and len(voltage_data) > 0:
+                            print(f"🔍 MEASURE: Processing CH{ch_idx} (visible in plot): {len(voltage_data)} voltage points")
+
+                            # Convert to numpy array for calculations
+                            voltage_array = np.array(voltage_data)
+                            time_array = np.array(time_data) if len(time_data) > 0 else None
+
+                            # Calculate measurements using the voltage data
+                            measurements = self.calculateMeasurementsFromVoltageData(voltage_array, time_array, ch_key)
+                            all_channel_measurements[f'CH{ch_idx}'] = measurements
+
+                            print(f"✅ MEASURE: Measurements calculated for CH{ch_idx} (plotted channel):")
+                            print(f"   Vmax: {measurements['vmax']:.3f}V, Vmin: {measurements['vmin']:.3f}V")
+                            print(f"   Vpp: {measurements['vpp']:.3f}V, Vrms: {measurements['vrms']:.3f}V")
+                            print(f"   Frequency: {measurements['frequency']:.1f}Hz")
+                        else:
+                            # Provide detailed feedback about why channel was skipped
+                            if not backend_enabled:
+                                print(f"⚠️ MEASURE: CH{ch_idx} skipped - no data source assigned")
+                            elif not is_visible_in_plot:
+                                print(f"⚠️ MEASURE: CH{ch_idx} skipped - not visible in plot (use channel toggle button)")
+                            elif len(voltage_data) == 0:
+                                print(f"⚠️ MEASURE: CH{ch_idx} skipped - no voltage data available")
+                            else:
+                                print(f"⚠️ MEASURE: CH{ch_idx} skipped - unknown reason")
+                    
+                except Exception as e:
+                    print(f"❌ Error accessing display data: {e}")
+                    
+            # Update the terminal display with measurements
+            if all_channel_measurements:
+                self.updateMultiChannelMeasurements(all_channel_measurements)
+                print(f"✅ Multi-channel measurements displayed for {len(all_channel_measurements)} channels")
+            else:
+                print("⚠️ No plotted channels found - showing default measurements")
+                # Show message in terminal that no data is available
+                if hasattr(self, 'measurements_display') and self.measurements_display is not None:
+                    no_data_text = """MEASUREMENTS
+────────────────
+No channels with data
+found for measurement.
+
+Enable channels and
+ensure data is being
+plotted before clicking
+the measure button.
+────────────────"""
+                    self.measurements_display.setPlainText(no_data_text)  # Use setPlainText for QTextEdit
+                    self.measurements_display.update()
+                
+        except Exception as e:
+            print(f"❌ Error calculating measurements: {e}")
+            import traceback
+            traceback.print_exc()
     
     def updateMeasurementsForChannel(self, channel_idx):
         """Update measurements specifically for the given channel"""
@@ -3396,123 +3932,62 @@ Uptime: {stats.get('uptime', 0):.1f}s"""
                 print(f"❌ MEASURE: Invalid channel index {channel_idx}")
                 return
                 
-            if not self.scope_display.channel_enabled[channel_idx]:
-                print(f"⚠️ MEASURE: CH{channel_idx + 1} is not enabled")
-                # Set default/zero measurements for disabled channel
-                self.current_measurements = {
-                    'frequency': 0.0,
-                    'vmax': 0.0,
-                    'vmin': 0.0,
-                    'vpp': 0.0,
-                    'vrms': 0.0,
-                    'vavg': 0.0
-                }
+            if not hasattr(self, "data") or len(self.data) < 5:
+                print(f"⚠️ MEASURE: No data available for CH{channel_idx + 1}")
+                # Set default/zero measurements when no data is available
+                self.current_measurements = { k: 0.0 for k in self.current_measurements}
                 return
+            import numpy as np
+            y_values = np.array(self.data)
             
-            # Get data from the scope display for this specific channel
-            channel_data = None
+            #voltage measurements
+            vmax = float(np.max(y_values))
+            vmin = float(np.min(y_values))
+            vpp = vmax - vmin
+            vavg = float(np.mean(y_values))
+            vrms = float(np.sqrt(np.mean(y_values**2)))
             
-            if hasattr(self.scope_display, 'channel_waveforms') and len(self.scope_display.channel_waveforms) > channel_idx:
-                try:
-                    channel_waveform = self.scope_display.channel_waveforms[channel_idx]
-                    if hasattr(channel_waveform, 'get_data'):
-                        # CircularBuffer approach
-                        waveform_data = channel_waveform.get_data()
-                        channel_data = [y for _, y in waveform_data]
-                    elif isinstance(channel_waveform, list) and len(channel_waveform) > 0:
-                        # List approach
-                        channel_data = [y for _, y in channel_waveform]
-                    
-                    print(f"🔍 MEASURE: Found {len(channel_data) if channel_data else 0} data points for CH{channel_idx + 1}")
-                except Exception as e:
-                    print(f"⚠️ MEASURE: Error extracting data for CH{channel_idx + 1}: {e}")
-            
-            # If no data from display, try to get from backend manager
-            if not channel_data or len(channel_data) == 0:
-                if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'get_channel_data'):
-                    try:
-                        # Get fresh data from the backend
-                        fresh_data = self.backend_manager.get_channel_data(channel_idx, samples=1000)
-                        if fresh_data and len(fresh_data) > 0:
-                            channel_data = fresh_data
-                            print(f"🔍 MEASURE: Got {len(channel_data)} fresh data points from backend for CH{channel_idx + 1}")
-                    except Exception as e:
-                        print(f"⚠️ MEASURE: Error getting fresh data for CH{channel_idx + 1}: {e}")
-            
-            # Calculate measurements if we have data
-            if channel_data and len(channel_data) > 4:  # Need at least a few points
-                # Convert to numpy array for calculations
-                import numpy as np
-                y_values = np.array(channel_data)
+            #frequency calculation using FFT
+            try:
+                config = self.config_manager.get_config()
+                channel_config = config.get('channels', {}).get(f'channel_{channel_idx}', {})
+                sampling_rate = int(channel_config.get('sampling_rate', 8000))
+                fft_data = np.fft.fft(y_values)
+                freqs = np.fft.fftfreq(len(y_values), d=1.0/sampling_rate)
+                positive_freqs = freqs[freqs > 0]
+                positive_magnitudes = np.abs(fft_data[freqs > 0])
                 
-                # Calculate voltage measurements
-                vmax = float(np.max(y_values))
-                vmin = float(np.min(y_values))
-                vpp = vmax - vmin
-                vavg = float(np.mean(y_values))
-                vrms = float(np.sqrt(np.mean(y_values**2)))
-                
-                # Calculate frequency (basic implementation)
-                try:
-                    config = self.config_manager.get_config()
-                    channel_config = config.get('channels', {}).get(f'channel_{channel_idx}', {})
-                    sampling_rate = int(channel_config.get('sampling_rate', 8000))
-                    
-                    # Basic frequency calculation using FFT
-                    fft_data = np.fft.fft(y_values)
-                    freqs = np.fft.fftfreq(len(y_values), d=1.0/sampling_rate)
-                    positive_freqs = freqs[freqs > 0]
-                    positive_magnitudes = np.abs(fft_data[freqs > 0])
-                    
-                    if len(positive_magnitudes) > 0:
-                        peak_idx = np.argmax(positive_magnitudes)
-                        frequency = positive_freqs[peak_idx] if peak_idx < len(positive_freqs) else 0.0
-                    else:
-                        frequency = 0.0
-                    
-                    print(f"🔍 MEASURE: Calculated frequency: {frequency:.2f} Hz")
-                except Exception as e:
+                if len(positive_magnitudes) > 0:
+                    peak_idx = np.argmax(positive_magnitudes)
+                    frequency = positive_freqs[peak_idx] if peak_idx < len(positive_freqs) else 0.0
+                else:
                     frequency = 0.0
-                    print(f"⚠️ MEASURE: Error calculating frequency: {e}")
+                    print(f"measure: calculated frequency: {frequency:.2f} Hz")
+            except Exception as e:
+                frequency = 0.0
+                print(f"⚠️ MEASURE: Error calculating frequency: {e}")
                 
-                # Update the measurements
-                self.current_measurements = {
-                    'frequency': frequency,
-                    'vmax': vmax,
-                    'vmin': vmin,
-                    'vpp': vpp,
-                    'vrms': vrms,
-                    'vavg': vavg
-                }
-                
-                print(f"✅ MEASURE: CH{channel_idx + 1} measurements updated:")
-                print(f"    Vmax: {vmax:.3f}V, Vmin: {vmin:.3f}V, Vpp: {vpp:.3f}V")
-                print(f"    Vrms: {vrms:.3f}V, Vavg: {vavg:.3f}V, Freq: {frequency:.1f}Hz")
-                
-            else:
-                print(f"⚠️ MEASURE: No data available for CH{channel_idx + 1} - setting zero measurements")
-                # Set zero measurements when no data is available
-                self.current_measurements = {
-                    'frequency': 0.0,
-                    'vmax': 0.0,
-                    'vmin': 0.0,
-                    'vpp': 0.0,
-                    'vrms': 0.0,
-                    'vavg': 0.0
-                }
-                
+                #save measurements
+            self.current_measurements = {
+                'frequency': frequency,
+                'vmax': vmax,
+                'vmin': vmin,
+                'vpp': vpp,
+                'vrms': vrms,
+                'vavg': vavg
+            }
+            print(f"✅ MEASURE: CH{channel_idx + 1} measurements updated:")
         except Exception as e:
-            print(f"❌ MEASURE: Error in updateMeasurementsForChannel: {e}")
-            import traceback
-            traceback.print_exc()
+            print(f"❌ MEASURE: Error updating measurements for CH{channel_idx + 1}: {e}")
+            
     
     def autoSetup(self):
         """Perform automatic setup"""
         # Auto-setup oscilloscope parameters
         if hasattr(self, 'timebase_knob_widget'):
-            self.timebase_knob_widget.setValue(25)
+            self.timebase_knob_widget.setValue(100)
         if hasattr(self, 'voltage_knob_widget'):
-            self.voltage_knob_widget.setValue(40)
+            self.voltage_knob_widget.setValue(35/10)
         if hasattr(self, 'trigger_knob'):
             self.trigger_knob.setValue(50)
         self.updateTerminalDisplay()
@@ -3521,9 +3996,9 @@ Uptime: {stats.get('uptime', 0):.1f}s"""
         """Reset to default settings"""
         # Reset all controls to default values
         if hasattr(self, 'timebase_knob_widget'):
-            self.timebase_knob_widget.setValue(25)
+            self.timebase_knob_widget.setValue(50)
         if hasattr(self, 'voltage_knob_widget'):
-            self.voltage_knob_widget.setValue(40)
+            self.voltage_knob_widget.setValue(45/10)
         if hasattr(self, 'trigger_knob'):
             self.trigger_knob.setValue(50)
         if hasattr(self, 'control_knob_widget'):
@@ -3564,78 +4039,149 @@ Uptime: {stats.get('uptime', 0):.1f}s"""
         print("🔧 CONFIG BUTTON: openConfig method called")
         self.openConfigurationDialog()
     
-    def updateTerminalDisplay(self):
-        """Ultra-optimized terminal display update with aggressive throttling"""
-        def _actual_update():
-            self._performTerminalUpdate()
+    def batchUpdate(self, target, message):
+        """
+        Queue a quick terminal update for either the measurements or system column.
+        `target` should be 'terminal', 'measurements', or 'system'.
+        """
+        if not hasattr(self, "terminal_batch_buffer"):
+            self.terminal_batch_buffer = {
+                "measrements": [],
+                "system": [],
+                "terminal": []
+            }
+        #store the message in the appropriate buffer
+        if target in self.terminal_batch_buffer:
+            self.terminal_batch_buffer[target].append(str(message))
+        else:
+            #default to terminal
+            self.terminal_batch_buffer["terminal"].append(str(message))
+            
+        #apply the buffered update immediately in lightweight way
+        if target == "measurements":
             if hasattr(self, 'measurements_display'):
+                current_text = self.measurements_display.text()
+                new_text = current_text + "\n" + str(message)
+                self.measurements_display.setText(new_text)
                 self.measurements_display.update()
+        
+        elif target == "system":
             if hasattr(self, 'system_display'):
+                current_text = self.system_display.text()
+                new_text = current_text + "\n" + str(message)
+                self.system_display.setPlainText(new_text)
                 self.system_display.update()
-        self.terminal_throttler.throttle_call(_actual_update)
+        
+        elif target == "terminal":
+            if hasattr(self, 'terminal_display'):
+                current_text = self.terminal_display.text()
+                new_text = current_text + "\n" + str(message)
+                self.terminal_display.setText(new_text)
+                self.terminal_display.update()
+                
+        #optionally, also trigger the throttled full terminal refresh
+        if hasattr(self, 'updateterminal_display'):
+            self.updateTerminalDisplay()
+    
+    def updateMultiChannelMeasurements(self, all_channel_measurements):
+        """Update terminal display with measurements from multiple channels"""
+        try:
+            # Store multi-channel measurements
+            self.multi_channel_measurements = all_channel_measurements
+            
+            # Create multi-channel measurements text
+            measurements_text = "MEASUREMENTS\n────────────────\n"
+            
+            # Add measurements for each channel
+            for channel_name, measurements in all_channel_measurements.items():
+                measurements_text += f"{channel_name}:\n"
+                measurements_text += f"  Vmax: {measurements['vmax']:.3f}V\n"
+                measurements_text += f"  Vmin: {measurements['vmin']:.3f}V\n"
+                measurements_text += f"  Vpp:  {measurements['vpp']:.3f}V\n"
+                measurements_text += f"  Vrms: {measurements['vrms']:.3f}V\n"
+                measurements_text += f"  Vavg: {measurements['vavg']:.3f}V\n"
+                measurements_text += f"  Amp:  {measurements['amplitude']:.3f}V\n"
+                measurements_text += f"  Freq: {measurements['frequency']:.1f}Hz\n"
+                measurements_text += "────────────────\n"
+            
+            # Update the measurements display directly
+            if hasattr(self, 'measurements_display') and self.measurements_display is not None:
+                self.measurements_display.setPlainText(measurements_text)  # Use setPlainText for QTextEdit
+                self.measurements_display.update()
+                # Auto-scroll to top to show latest measurements
+                cursor = self.measurements_display.textCursor()
+                cursor.movePosition(cursor.Start)
+                self.measurements_display.setTextCursor(cursor)
+                print(f"✅ Multi-channel measurements display updated (scrollable)")
+            
+            # Also update system display
+            self._updateSystemDisplay()
+            
+        except Exception as e:
+            print(f"❌ Error updating multi-channel measurements: {e}")
+
+    def _updateSystemDisplay(self):
+        """Update the system display panel"""
+        try:
+            # Channel states based on scope display
+            ch1_state = "ENABLED" if (hasattr(self, 'scope_display') and self.scope_display.channel_enabled[0]) else "DISABLED"
+            ch2_state = "ENABLED" if (hasattr(self, 'scope_display') and self.scope_display.channel_enabled[1]) else "DISABLED"
+            ch3_state = "ENABLED" if (hasattr(self, 'scope_display') and self.scope_display.channel_enabled[2]) else "DISABLED"
+            ch4_state = "ENABLED" if (hasattr(self, 'scope_display') and self.scope_display.channel_enabled[3]) else "DISABLED"
+            
+            # Run state
+            run_state = "RUNNING" if (hasattr(self, 'is_running') and self.is_running) else "STOPPED"
+            
+            system_text = f"""SYSTEM STATUS
+─────────────────
+CPU:      45.2%
+MEM:      782MB
+TEMP:     42.3°C
+─────────────────
+CH1:      {ch1_state}
+CH2:      {ch2_state}
+CH3:      {ch3_state}
+CH4:      {ch4_state}
+─────────────────
+SAMP:   100MS/s
+BUFF:      1024
+─────────────────
+RUN:      {run_state}"""
+            
+            if hasattr(self, 'system_display') and self.system_display is not None:
+                self.system_display.setPlainText(system_text)
+                self.system_display.update()
+                
+        except Exception as e:
+            print(f"❌ Error updating system display: {e}")
+
+    def updateTerminalDisplay(self):
+        """Update terminal display immediately"""
+        try:
+            self._performTerminalUpdate()
+        except Exception as e:
+            print(f"Error in updateTerminalDisplay: {e}")
     
     def _performTerminalUpdate(self):
         """Actual terminal update implementation"""
-        # Skip update if no significant changes detected
-        if hasattr(self, '_last_terminal_hash'):
-            current_state = (
-                self.time_div_base, self.time_div_range,
-                self.voltage_div_base, self.voltage_div_range,
-                len(self.scope_display.channel_waveforms[0]) if hasattr(self.scope_display, 'channel_waveforms') else 0
-            )
-            current_hash = hash(current_state)
-            if current_hash == self._last_terminal_hash:
-                return  # Skip update, nothing changed
-            self._last_terminal_hash = current_hash
-        
-        # Get real time/voltage division values with range multipliers
-        actual_time_div = self.time_div_base * (10 ** self.time_div_range)
-        actual_voltage_div = self.voltage_div_base * (10 ** self.voltage_div_range)
-        
-        # Get frequency measurements from display
-        freq_measurements = self.scope_display.getFrequencyMeasurements()
-        
-        # Get measurements from backend for current channel
-        current_channel_idx = self.getSelectedChannelIndex()
-        if (hasattr(self.scope_display, 'channel_waveforms') and 
-            current_channel_idx < len(self.scope_display.channel_waveforms) and
-            len(self.scope_display.channel_waveforms[current_channel_idx]) > 0):
-            # Extract waveform data for measurements from circular buffer
-            channel_waveform = self.scope_display.channel_waveforms[current_channel_idx]
-            if hasattr(channel_waveform, 'get_data'):
-                waveform_data = channel_waveform.get_data()
-                y_values = [y for _, y in waveform_data]
-            else:
-                # Fallback for list-based channel waveforms
-                y_values = [y for _, y in channel_waveform]
-            if len(y_values) > 4:
-                # Calculate measurements directly
-                import numpy as np
-                y_array = np.array(y_values)
-                measurements = {
-                    'max': float(np.max(y_array)),
-                    'min': float(np.min(y_array)),
-                    'peak_to_peak': float(np.max(y_array) - np.min(y_array)),
-                    'rms': float(np.sqrt(np.mean(y_array**2))),
-                    'average': float(np.mean(y_array))
-                }
-                # Map the measurement keys properly
-                if measurements:
-                    self.current_measurements.update({
-                        'vmax': measurements.get('max', 0.0),
-                        'vmin': measurements.get('min', 0.0),
-                        'vpp': measurements.get('pp', 0.0),
-                        'vrms': measurements.get('rms', 0.0),
-                        'vavg': measurements.get('avg', 0.0)
-                    })
         
         # Channel states based on scope display
         ch1_state = "ENABLED" if self.scope_display.channel_enabled[0] else "DISABLED"
         ch2_state = "ENABLED" if self.scope_display.channel_enabled[1] else "DISABLED"
         ch3_state = "ENABLED" if self.scope_display.channel_enabled[2] else "DISABLED"
         ch4_state = "ENABLED" if self.scope_display.channel_enabled[3] else "DISABLED"
-        
-        #
+
+        # Update the channel states display
+        if hasattr(self, 'channel_states_display'):
+            channel_states_text = f"""CHANNEL STATES
+────────────────
+CH1: {ch1_state}
+CH2: {ch2_state}
+CH3: {ch3_state}
+CH4: {ch4_state}
+────────────────"""
+            self.channel_states_display.setText(channel_states_text)
+            self.channel_states_display.update()
         math_state = "ON" if (hasattr(self, 'math_enabled') and self.math_enabled) else "OFF"
         fft_state = "ON" if (hasattr(self, 'fft_enabled') and self.fft_enabled) else "OFF"
         
@@ -3658,41 +4204,17 @@ Uptime: {stats.get('uptime', 0):.1f}s"""
         
         measurements_text = f"""MEASUREMENTS
 ────────────────
-Vmax:    {vmax_str}
-Vmin:    {vmin_str}
-Vpp:     {vpp_str}
-Vrms:    {vrms_str}
-Vavg:    {vavg_str}
+Vmax:    {self.current_measurements.get('vmax', 0.0):.3f} V
+Vmin:    {self.current_measurements.get('vmin', 0.0):.3f} V
+Vpp:     {self.current_measurements.get('vpp', 0.0):.3f} V
+Vrms:    {self.current_measurements.get('vrms', 0.0):.3f} V
+Vavg:    {self.current_measurements.get('vavg', 0.0):.3f} V
 ────────────────
-Freq:    {freq_measurements['formatted_frequency']}
-Period:  {freq_measurements['formatted_period']}
+Freq:    {self.current_measurements.get('frequency', 0.0):.3f} Hz
+Amplitude: {self.current_measurements.get('amplitude', 0.0):.3f} V
 Duty:     50.0%
-────────────────
-Rise:    120ns
-Fall:     98ns
-PWid:    415μs"""
+────────────────"""
         
-        # Trigger state from backend (with safety checks)
-        trigger_state = "DISABLED"
-        trigger_edge = "Rising"
-        trigger_mode = "AUTO"
-        
-        if hasattr(self, 'backend_manager') and self.backend_manager:
-            trigger_state = "ENABLED" if self.backend_manager.global_trigger_enabled else "DISABLED"
-            trigger_edge = self.backend_manager.global_trigger_edge
-            trigger_mode = self.backend_manager.global_trigger_mode
-        else:
-            trigger_state = "N/A"
-            trigger_edge = "N/A"
-            trigger_mode = "N/A"
-        
-        # Dynamic system data with real values
-        # Backend format functions removed - using temporary fallback
-        # time_div_str = format_time_division(actual_time_div / 1000)  # Convert ms to s
-        # voltage_div_str = format_voltage_division(actual_voltage_div)
-        
-        time_div_str = f"{actual_time_div / 1000:.2e}s"
-        voltage_div_str = f"{actual_voltage_div:.2f}V"
         
         system_text = f"""SYSTEM STATUS
 ─────────────────
@@ -3707,219 +4229,295 @@ CH4:      {ch4_state}
 ─────────────────
 SAMP:   100MS/s
 BUFF:      1024
-TRIG:     {trigger_state}
-EDGE:     {trigger_edge}
-MODE:     {trigger_mode}
-MATH:        {math_state}
-FFT:         {fft_state}
 ─────────────────
-TIME: {time_div_str}
-VOLT: {voltage_div_str}
 RUN:      {run_state}"""
         
-        self.measurements_display.setText(measurements_text)
-        self.system_display.setText(system_text)
+        # Update displays
+        try:
+            if hasattr(self, 'measurements_display') and self.measurements_display is not None:
+                self.measurements_display.setText(measurements_text)
+                self.measurements_display.update()
+                print(f"✅ Measurements display updated with: Vmax={self.current_measurements.get('vmax', 0.0):.3f}V")
+            
+            if hasattr(self, 'system_display') and self.system_display is not None:
+                self.system_display.setPlainText(system_text)
+                self.system_display.update()
+                
+        except Exception as e:
+            print(f"❌ Error updating terminal display: {e}")
     
     def onMathToggle(self):
-        """Handle math panel ON/OFF toggle using backend"""
+        """Handle math panel ON/OFF toggle"""
         self.math_enabled = not self.math_enabled
-        
-        # Update backend math state
-        if hasattr(self, 'backend_manager') and self.backend_manager:
-            self.backend_manager.set_math_enabled(enabled=self.math_enabled)
-        
         if self.math_enabled:
             self.math_button.setText("ON")
-            print("✅ MATH TOGGLE: Math panel turned ON")
+            print("🧮 MATH: Panel turned ON")
             # Calculate math result when enabled
             self.math_update_needed = True
             self.calculateMathResult()
         else:
             self.math_button.setText("OFF")
-            print("❌ MATH TOGGLE: Math panel turned OFF")
+            print("🧮 MATH: Panel turned OFF")
+            # Disable math in backend
+            if hasattr(self.backend_manager, 'set_math_enabled'):
+                self.backend_manager.set_math_enabled(enabled=False)
+                print("🧮 MATH: Backend math disabled")
             # Clear math result when disabled
             self.math_result_data = []
-            # Disable math channel display
-            self.scope_display.enableMathChannel(False)
-            self.scope_display.clearMathChannel()
-        
+            # Disable math channel display (check if methods exist for compatibility)
+            if hasattr(self.scope_display, 'enableMathChannel'):
+                self.scope_display.enableMathChannel(False)
+            if hasattr(self.scope_display, 'clearMathChannel'):
+                self.scope_display.clearMathChannel()
+
         # Update terminal display to reflect Math state
         self.updateTerminalDisplay()
     
     def onOperationChanged(self, operation):
-        """Handle operation dropdown change using backend"""
+        """Handle operation dropdown change"""
         self.math_operation = operation
         self.math_update_needed = True
-        
-        # Update backend math operation
-        if hasattr(self, 'backend_manager') and self.backend_manager:
-            self.backend_manager.set_math_enabled(operation=operation)
-        
-        print(f"✅ MATH OP: Operation changed to: {operation}")
-        
+        print(f"🧮 MATH: Operation changed to: {operation}")
+
         # Trigger math calculation if math panel is enabled
         if self.math_enabled:
             self.calculateMathResult()
-    
+
     def onSource1Changed(self, source):
-        """Handle source 1 dropdown change using backend"""
+        """Handle source 1 dropdown change"""
         self.math_source1 = source
         self.math_update_needed = True
-        
-        # Update backend math source 1
-        if hasattr(self, 'backend_manager') and self.backend_manager:
-            source1_idx = int(source.split()[-1]) - 1  # "Channel 1" -> 0
-            self.backend_manager.set_math_enabled(source1=source1_idx)
-        
-        print(f"✅ MATH SRC1: Source 1 changed to: {source}")
-        
+        print(f"🧮 MATH: Source 1 changed to: {source}")
+
         # Trigger math calculation if math panel is enabled
         if self.math_enabled:
             self.calculateMathResult()
-    
+
     def onSource2Changed(self, source):
-        """Handle source 2 dropdown change using backend"""
+        """Handle source 2 dropdown change"""
         self.math_source2 = source
         self.math_update_needed = True
-        
-        # Update backend math source 2
-        if hasattr(self, 'backend_manager') and self.backend_manager:
-            source2_idx = int(source.split()[-1]) - 1  # "Channel 2" -> 1
-            self.backend_manager.set_math_enabled(source2=source2_idx)
-        
-        print(f"✅ MATH SRC2: Source 2 changed to: {source}")
-        
-        # Trigger math calculation if math panel is enhanced
+        print(f"🧮 MATH: Source 2 changed to: {source}")
+
+        # Trigger math calculation if math panel is enabled
         if self.math_enabled:
             self.calculateMathResult()
     
     def calculateMathResult(self):
-        """Calculate math operation result using backend"""
+        """Calculate math operation result between selected channels"""
         try:
             if not self.math_enabled or not self.math_update_needed:
                 return
-            
+
             # Get channel indices from source names
-            source1_idx = int(self.math_source1.split()[-1]) - 1  # "Channel 1" -> 0
-            source2_idx = int(self.math_source2.split()[-1]) - 1  # "Channel 2" -> 1
-            
+            source1_idx = int(self.math_source1.split()[-1])  # "Channel 0" -> 0
+            source2_idx = int(self.math_source2.split()[-1])  # "Channel 1" -> 1
+
             # Validate channel indices
             if not (0 <= source1_idx < 4 and 0 <= source2_idx < 4):
                 print("Invalid channel indices for math operation")
                 return
-            
-            # Use backend for math calculation
-            if hasattr(self, 'backend_manager') and self.backend_manager:
-                # Configure backend math settings
+
+            # Configure backend math settings
+            if hasattr(self.backend_manager, 'set_math_enabled'):
                 self.backend_manager.set_math_enabled(
                     enabled=True,
                     operation=self.math_operation,
                     source1=source1_idx,
                     source2=source2_idx
                 )
-                
-                # Trigger math calculation in backend
-                self.backend_manager.update_math()
-                
-                # Get math result from backend
-                if hasattr(self.backend_manager, 'math_result') and self.backend_manager.math_result is not None:
-                    # Convert numpy array to list of (time, voltage) tuples for display
-                    math_data = self.backend_manager.math_result
-                    time_base = np.linspace(0, len(math_data) / 9000, len(math_data))
-                    
-                    # Create time-voltage pairs
-                    self.math_result_data = list(zip(time_base, math_data))
-                    
-                    print(f"✅ MATH: Result calculated - {len(self.math_result_data)} points")
-                    print(f"✅ MATH: Operation: {self.math_operation}")
-                    print(f"✅ MATH: Sources: {self.math_source1} and {self.math_source2}")
-                    
-                    # Update display with math result
-                    self.updateMathChannelDisplay()
+                print(f"🧮 MATH: Configured backend - operation={self.math_operation}, source1=CH{source1_idx+1}, source2=CH{source2_idx+1}")
+
+                # Trigger backend math calculation
+                if hasattr(self.backend_manager, 'update_math'):
+                    self.backend_manager.update_math()
+                    print("🧮 MATH: Backend calculation triggered")
+
+                # Get math result from backend display data
+                display_data = self.backend_manager.get_display_data()
+                if 'channels' in display_data and 'math' in display_data['channels']:
+                    math_channel_data = display_data['channels']['math']
+                    if 'voltage_data' in math_channel_data and 'time_data' in math_channel_data:
+                        # Convert to the format expected by the display
+                        voltage_data = math_channel_data['voltage_data']
+                        time_data = math_channel_data['time_data']
+
+                        # Create time-voltage pairs for display
+                        self.math_result_data = list(zip(time_data, voltage_data))
+
+                        print(f"🧮 MATH: Result calculated with {len(self.math_result_data)} points")
+                        self.updateMathChannelDisplay()
+                    else:
+                        print("🧮 MATH: No voltage/time data in math channel")
+                        self.math_result_data = []
                 else:
-                    print("❌ MATH: No math result available from backend")
+                    print("🧮 MATH: No math channel data in backend response")
                     self.math_result_data = []
             else:
-                print("⚠️ MATH: Backend not available")
+                print("❌ MATH: Backend math functionality not available")
                 self.math_result_data = []
-            
+
             self.math_update_needed = False
-            
+
         except Exception as e:
-            print(f"Error calculating math result: {e}")
-            self.math_result_data = []
-    
+            print(f"❌ MATH: Error calculating math result: {e}")
+            import traceback
+            traceback.print_exc()
+
+    def onBackendDataUpdated(self, display_data):
+        """Handle backend data updates and trigger math calculations if needed"""
+        try:
+            if self.math_enabled:
+                # Check if we have channel data that could be used for math
+                channels_data = display_data.get('channels', {})
+                source1_idx = int(self.math_source1.split()[-1]) - 1
+                source2_idx = int(self.math_source2.split()[-1]) - 1
+
+                # Check if both source channels have data
+                if (source1_idx in channels_data and source2_idx in channels_data and
+                    channels_data[source1_idx].get('enabled', False) and
+                    channels_data[source2_idx].get('enabled', False)):
+
+                    # Check if math channel data is already in the display data
+                    if 'math' in channels_data:
+                        math_channel_data = channels_data['math']
+                        if 'voltage_data' in math_channel_data and 'time_data' in math_channel_data:
+                            # Store math result data for potential future use
+                            voltage_data = math_channel_data['voltage_data']
+                            time_data = math_channel_data['time_data']
+                            self.math_result_data = list(zip(time_data, voltage_data))
+                            print(f"🧮 MATH: Received backend data with {len(self.math_result_data)} points")
+                            # Note: PyQtGraph display will handle the math channel display automatically
+
+        except Exception as e:
+            print(f"❌ MATH: Error in backend data update handler: {e}")
+
     def updateMathChannelDisplay(self):
         """Update display with math result data"""
         if self.math_result_data:
-            # Send math result to display
-            self.scope_display.setMathChannelData(self.math_result_data)
-            self.scope_display.enableMathChannel(True)
-            print(f"Math channel (CH5) updated with {len(self.math_result_data)} data points")
+            # Send math result to display (check if methods exist for compatibility)
+            if hasattr(self.scope_display, 'setMathChannelData'):
+                self.scope_display.setMathChannelData(self.math_result_data)
+                self.scope_display.enableMathChannel(True)
+                print(f"🧮 MATH: Updated display with {len(self.math_result_data)} data points")
+            else:
+                print(f"🧮 MATH: Display doesn't support setMathChannelData, using backend data flow")
         else:
             # Clear math channel if no data
-            self.scope_display.enableMathChannel(False)
-            self.scope_display.clearMathChannel()
-    
-    def onMathPositionChanged(self, value):
-        """Handle math position knob change using backend"""
-        print(f"🔘 MATH POS: Position knob value: {value}")
-        # Map knob value (-50 to +50) to voltage offset
-        position_offset = (value / 50.0) * 2.0
-        print(f"🔘 MATH POS: Mapped to voltage offset: {position_offset}")
-        
-        # Update backend math position
-        if hasattr(self, 'backend_manager') and self.backend_manager:
-            self.backend_manager.set_math_position(position_offset)
-        
-        # Recalculate math if enabled
-        if self.math_enabled:
-            self.math_update_needed = True
-            self.calculateMathResult()
+            if hasattr(self.scope_display, 'enableMathChannel'):
+                self.scope_display.enableMathChannel(False)
+            if hasattr(self.scope_display, 'clearMathChannel'):
+                self.scope_display.clearMathChannel()
+            print("🧮 MATH: Cleared math channel")
     
     def onFFTToggle(self):
-        """Handle FFT panel ON/OFF toggle"""
+        """Handle FFT panel ON/OFF toggle - NEW IMPLEMENTATION"""
         self.fft_enabled = not self.fft_enabled
         if self.fft_enabled:
             self.fft_button.setText("ON")
-            print("FFT panel turned ON")
-            # Show the sliding FFT panel
-            if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'sliding_fft_panel'):
-                self.scope_display.sliding_fft_panel.show_panel()
+            print("🔍 FFT: Panel turned ON")
+
+            # Show the new FFT window
+            if hasattr(self, 'scope_display'):
+                self.scope_display.showFFTWindow()
+
+                # Start FFT calculations immediately
+                self.triggerFFTCalculation()
         else:
             self.fft_button.setText("OFF")
-            print("FFT panel turned OFF")
-            # Hide the sliding FFT panel
-            if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'sliding_fft_panel'):
-                self.scope_display.sliding_fft_panel.hide_panel()
-        
-        # Update the oscilloscope display with FFT settings
-        self.updateFFTDisplay()
-        # Update terminal display to reflect FFT state
-        self.updateTerminalDisplay()
-    
+            print("🔍 FFT: Panel turned OFF")
+
+            # Hide the FFT window
+            if hasattr(self, 'scope_display'):
+                self.scope_display.hideFFTWindow()
+
     def onFFTChannelChanged(self, channel):
         """Handle FFT channel dropdown change"""
-        if hasattr(self, 'scope_display'):
-            self.updateFFTDisplay()
-    
+        print(f"🔍 FFT: Channel changed to {channel}")
+        if self.fft_enabled:
+            self.triggerFFTCalculation()
+
     def onFFTWindowChanged(self, window):
         """Handle FFT window dropdown change"""
-        if hasattr(self, 'scope_display'):
-            self.updateFFTDisplay()
-    
+        print(f"🔍 FFT: Window changed to {window}")
+        if self.fft_enabled:
+            self.triggerFFTCalculation()
+
     def onFFTScaleChanged(self, scale):
         """Handle FFT scale dropdown change"""
+        print(f"🔍 FFT: Scale changed to {scale}")
+        if self.fft_enabled:
+            self.triggerFFTCalculation()
+
+    def triggerFFTCalculation(self):
+        """Trigger FFT calculation with current settings"""
+        if not self.fft_enabled or not hasattr(self, 'scope_display'):
+            return
+
+        # Get current settings
+        channel = self.fft_channel_combo.currentText() if hasattr(self, 'fft_channel_combo') else "CH1"
+        window = self.fft_window_combo.currentText() if hasattr(self, 'fft_window_combo') else "hann"
+
+        # Convert channel name to index
+        channel_idx = 0
+        if channel == "CH2":
+            channel_idx = 1
+        elif channel == "CH3":
+            channel_idx = 2
+        elif channel == "CH4":
+            channel_idx = 3
+
+        print(f"🔍 FFT: Calculating for {channel} (index {channel_idx}) with {window} window")
+
+        # Use the new FFT calculation method that automatically gets data from the channel
+        self.scope_display.calculateAndDisplayFFT(window=window, channel_idx=channel_idx)
+
+    def toggleFFTWindow(self):
+        """Toggle FFT window visibility via menu"""
         if hasattr(self, 'scope_display'):
-            self.updateFFTDisplay()
-    
+            self.scope_display.toggleFFTWindow()
+
+    def onFFTPtsDecrement(self):
+        """Handle FFT points decrement - simplified for new implementation"""
+        if self.fft_pts_value > 1:
+            self.fft_pts_value -= 1
+            self.fft_pts_display.setText(str(self.fft_pts_value))
+
+    def onFFTPtsIncrement(self):
+        """Handle FFT points increment - simplified for new implementation"""
+        if self.fft_pts_value < 16:
+            self.fft_pts_value += 1
+            self.fft_pts_display.setText(str(self.fft_pts_value))
+
+    def onFFTAvgDecrement(self):
+        """Handle FFT averaging decrement - simplified for new implementation"""
+        if self.fft_avg_value > 0:
+            self.fft_avg_value -= 1
+            self.fft_avg_display.setText(str(self.fft_avg_value))
+
+    def onFFTAvgIncrement(self):
+        """Handle FFT averaging increment - simplified for new implementation"""
+        if self.fft_avg_value < 16:
+            self.fft_avg_value += 1
+            self.fft_avg_display.setText(str(self.fft_avg_value))
+
+    def onFFTCursorChanged(self, value):
+        """Handle FFT cursor knob change - simplified for new implementation"""
+        self.fft_cursor_value_label.setText(f"+/- Cursr {value:.1f}")
+
+    def onFFTZoomChanged(self, value):
+        """Handle FFT zoom knob change - simplified for new implementation"""
+        self.fft_zoom_value_label.setText(f"zoom {value:.0f}")
+
     def updateFFTDisplay(self):
-        """Update oscilloscope display with current FFT settings"""
+        """Update FFT display with current settings - simplified for new implementation"""
         if hasattr(self, 'scope_display'):
-            channel = self.fft_channel_combo.currentText() if hasattr(self, 'fft_channel_combo') else "Channel"
-            window = self.fft_window_combo.currentText() if hasattr(self, 'fft_window_combo') else "Window"
-            scale = self.fft_scale_combo.currentText() if hasattr(self, 'fft_scale_combo') else "Scale"
-            
+            channel = self.fft_channel_combo.currentText() if hasattr(self, 'fft_channel_combo') else "CH1"
+            window = self.fft_window_combo.currentText() if hasattr(self, 'fft_window_combo') else "hann"
+
+            print(f"🔍 FFT: Updating display settings - enabled={self.fft_enabled}, window={window}")
+
+            # Set FFT settings in the display
             self.scope_display.setFFTSettings(
                 enabled=self.fft_enabled,
                 channel=channel,
@@ -3927,81 +4525,10 @@ RUN:      {run_state}"""
                 pts=self.fft_pts_value,
                 averaging=self.fft_avg_value
             )
+
     
-    def onFFTPtsDecrement(self):
-        """Handle FFT points decrement"""
-        if self.fft_pts_value > 1:
-            self.fft_pts_value -= 1
-            self.fft_pts_display.setText(str(self.fft_pts_value))
-            self.updateFFTDisplay()
     
-    def onFFTPtsIncrement(self):
-        """Handle FFT points increment"""
-        if self.fft_pts_value < 16:
-            self.fft_pts_value += 1
-            self.fft_pts_display.setText(str(self.fft_pts_value))
-            self.updateFFTDisplay()
     
-    def onFFTAvgDecrement(self):
-        """Handle FFT averaging decrement"""
-        if self.fft_avg_value > 0:
-            self.fft_avg_value -= 1
-            self.fft_avg_display.setText(str(self.fft_avg_value))
-            self.updateFFTDisplay()
-    
-    def onFFTAvgIncrement(self):
-        """Handle FFT averaging increment"""
-        if self.fft_avg_value < 16:
-            self.fft_avg_value += 1
-            self.fft_avg_display.setText(str(self.fft_avg_value))
-            self.updateFFTDisplay()
-    
-    def onFFTCursorChanged(self, value):
-        """Handle FFT cursor knob change"""
-        self.fft_cursor_value_label.setText(f"+/- Cursr {value:.1f}")
-    
-    def onFFTZoomChanged(self, value):
-        """Handle FFT zoom knob change"""
-        self.fft_zoom_value_label.setText(f"zoom {value:.0f}")
-    
-    def scheduleTerminalUpdate(self):
-        """Schedule a throttled terminal update to improve performance"""
-        self.terminal_throttler.throttle_call(self.updateTerminalDisplay)
-    
-    def scheduleDisplayUpdate(self):
-        """Schedule a throttled display update to improve performance"""
-        self.display_throttler.throttle_call(self.updateDisplayOnly)
-    
-    def updateDisplayOnly(self):
-        """Update display without terminal - lighter operation"""
-        if hasattr(self, 'scope_display'):
-            self.scope_display.update()
-    
-    def batchUpdate(self, update_type, value):
-        """Batch multiple updates together"""
-        current_time = time.time()
-        self.update_batch[update_type] = value
-        
-        # If enough time has passed or batch is full, process updates
-        if (current_time - self.last_update_time > 0.05 or  # 50ms
-            len(self.update_batch) > 5):  # Or 5+ changes
-            self.processBatchedUpdates()
-            self.last_update_time = current_time
-    
-    def processBatchedUpdates(self):
-        """Process all batched updates at once"""
-        if not self.update_batch:
-            return
-            
-        # Process all batched changes
-        for update_type, value in self.update_batch.items():
-            if update_type == 'terminal':
-                self.scheduleTerminalUpdate()
-            elif update_type == 'display':
-                self.scheduleDisplayUpdate()
-        
-        # Clear the batch
-        self.update_batch.clear()
     
     def cleanStartupConfiguration(self):
         """Clean configuration on application startup for fresh state"""
@@ -4065,7 +4592,7 @@ RUN:      {run_state}"""
         """Handle X POS knob change: move selected channel in X direction."""
         channel_idx = self.getSelectedChannelIndex()
         # Map knob value (-50 to +50) to -2 to +2 divisions
-        x_offset = (value / 50.0) * 2.0
+        x_offset = (value / 25) * 2.0
         self.scope_display.setChannelXPosition(channel_idx, x_offset)
         # Remove value label update
         self.scope_display.update()
@@ -4074,25 +4601,44 @@ RUN:      {run_state}"""
         """Handle Y POS knob change: move selected channel in Y direction."""
         channel_idx = self.getSelectedChannelIndex()
         # Map knob value (-50 to +50) to -2 to +2 divisions
-        y_offset = (value / 50.0) * 2.0
+        y_offset = (value / 25) * 2.0
         self.scope_display.setChannelYPosition(channel_idx, y_offset)
         # Remove value label update
         self.scope_display.update()
 
     def onChannelXPosChanged(self, ch, value):
         """Handle X POS knob change for a specific channel."""
-        x_offset = (value / 50.0) * 2.0
+        x_offset = (value / 25) * 2.0
         self.scope_display.setChannelXPosition(ch, x_offset)
         # Remove value label update
         self.scope_display.update()
 
     def onChannelYPosChanged(self, ch, value):
         """Handle Y POS knob change for a specific channel."""
-        y_offset = (value / 50.0) * 2.0
+        y_offset = (value / 25) * 2.0
         self.scope_display.setChannelYPosition(ch, y_offset)
         # Remove value label update
         self.scope_display.update()
-    
+
+    def onMathYPosChanged(self, value):
+        """Handle MATH Y POS knob change."""
+        # Map knob value (-50 to +50) to -2 to +2 divisions
+        y_offset = (value / 25) * 2.0
+
+        # Update backend math position
+        if hasattr(self.backend_manager, 'set_math_position'):
+            self.backend_manager.set_math_position(y_offset)
+            print(f"🧮 MATH: Position changed to {y_offset:.2f} divisions")
+        else:
+            print("❌ MATH: Backend math position control not available")
+
+        # Update display if math channel position method exists
+        if hasattr(self.scope_display, 'setMathChannelPosition'):
+            self.scope_display.setMathChannelPosition(y_offset)
+            self.scope_display.update()
+        else:
+            print("🧮 MATH: Display position will be updated via backend data flow")
+
 
 def main():
     """Main function to run the oscilloscope application"""

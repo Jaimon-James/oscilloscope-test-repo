@@ -588,12 +588,13 @@ class ConfigurationDialog(QDialog):
             QTabBar::tab {{
                 background: #4A4A4A;
                 color: #FFFFFF;
-                padding: {dpi_manager.scale_size(12)}px {dpi_manager.scale_size(24)}px;
+                padding: {dpi_manager.scale_size(12)}px {dpi_manager.scale_size(40)}px;
                 margin: {dpi_manager.scale_size(3)}px;
                 border-radius: {dpi_manager.scale_size(6)}px;
                 font-family: "{FONTS.get('medium', 'Arial')}";
                 font-size: {dpi_manager.scale_font_size(12)}px;
                 min-height: {dpi_manager.scale_size(16)}px;
+                min-width: {dpi_manager.scale_size(120)}px;
             }}
             
             QTabBar::tab:selected {{

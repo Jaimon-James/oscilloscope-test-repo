@@ -1,0 +1,47 @@
+Main Control Buttons Information
+
+The main control buttons provide essential oscilloscope functions with keyboard shortcuts:
+
+RUN/STOP BUTTON (S):
+• Toggles data acquisition on/off
+• Green = Running, Red = Stopped
+• Controls both plotting and data collection
+• Essential for starting/stopping measurements
+
+CLEAR BUTTON (R):
+• Clears all waveform data from display
+• Resets measurement history
+• Useful for starting fresh measurements
+• Does not affect settings or configuration
+
+MEASURE BUTTON (M):
+• Toggles measurement display panel
+• Shows frequency, voltage max/min, RMS, average
+• Calculates measurements for all active channels
+• Updates in real-time during acquisition
+
+AUTO BUTTON (A):
+• Performs automatic setup of oscilloscope
+• Optimizes timebase and voltage scales
+• Sets trigger level automatically
+• Useful for quick setup of unknown signals
+
+DEFAULT BUTTON (D):
+• Resets all settings to factory defaults
+• Restores original timebase, voltage, and trigger settings
+• Clears any custom configurations
+• Provides clean starting point
+
+UNDO BUTTON (U):
+• Undoes the last performed action
+• Restores previous state
+• Currently supports basic undo operations
+• Planned for enhanced undo/redo functionality
+
+CONFIG BUTTON (C):
+• Opens configuration dialog
+• Allows setup of data sources (files, COM ports)
+• Configure channel assignments and properties
+• Essential for connecting to external devices
+
+All buttons include tooltips showing their keyboard shortcuts for quick access.

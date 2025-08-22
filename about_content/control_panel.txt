@@ -1,0 +1,35 @@
+Control Panel Information
+
+The Control Panel contains various knobs and controls for precise oscilloscope operation:
+
+TIMEBASE CONTROLS:
+• Time Division Knob - Adjusts horizontal time scale (0.1ms to 10s per division)
+• Range Buttons (+/-) - Multiply/divide time scale by 10x
+• Position Control - Horizontal positioning of waveforms
+
+VOLTAGE CONTROLS:
+• Voltage Division Knob - Adjusts vertical voltage scale per channel
+• Position Knobs - Vertical positioning of each channel
+• Channel Enable/Disable - Toggle channel visibility
+
+TRIGGER CONTROLS:
+• Trigger Level - Set trigger voltage threshold
+• Trigger Source - Select which channel triggers acquisition
+• Trigger Mode - Choose trigger behavior (Auto, Normal, Single)
+
+CONSOLE A PANEL:
+• Mode Selector - Choose control target (None, Cursor X1/X2/Y1/Y2/FFT)
+• Bipolar Knob - Control selected cursor position
+• Target Display - Shows current control mode and value
+
+MATH PANEL:
+• ON/OFF Button (Shift+M) - Enable/disable math operation
+• Operation Selector - Choose math operation (+, -, *, /)
+• Source 1/2 Selectors - Choose channels for math operation
+
+TRIANGLE CURSORS:
+• X1/X2 Checkboxes - Enable vertical time cursors
+• Y1/Y2 Checkboxes - Enable horizontal voltage cursors
+• FFT Checkbox - Enable FFT frequency cursor
+
+All controls provide real-time feedback and smooth operation for precise measurements.

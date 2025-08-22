@@ -1,0 +1,25 @@
+Menu Bar Information
+
+The Menu Bar provides quick access to essential oscilloscope functions:
+
+FILE MENU:
+• Load Waveform (Ctrl+O) - Import waveform data from files
+• Configuration (Ctrl+,) - Open device configuration dialog
+• Exit (Ctrl+Q) - Close the application
+
+EDIT MENU:
+• Undo (Ctrl+Z) - Undo the last action
+• Reset Settings - Restore all settings to defaults
+
+VIEW MENU:
+• Toggle FFT Panel (F) - Show/hide FFT analysis panel
+• Toggle Measurements (M) - Show/hide measurement display
+
+TOOLS MENU:
+• Auto Setup - Automatically configure optimal settings
+• Clear Display (Ctrl+L) - Clear all waveform data
+
+HELP MENU:
+• About - Display application information and help
+
+The menu bar is designed for cross-platform compatibility and provides keyboard shortcuts for efficient operation.

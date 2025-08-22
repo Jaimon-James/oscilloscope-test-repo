@@ -24,7 +24,7 @@ import numpy as np
 import pyqtgraph as pg
 import time
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QSizePolicy, 
-                             QGridLayout, QCheckBox, QFrame)
+                              QCheckBox, QFrame)
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal, pyqtSlot, QRect, QPropertyAnimation, QEasingCurve, pyqtProperty, QPoint
 from PyQt5.QtGui import QColor, QPainter, QPen, QBrush, QPolygon
 
@@ -32,33 +32,45 @@ from utils import dpi_manager, FONTS
 
 
 class TriangleControlPanel(QWidget):
-    """Triangle popup control panel for cursor controls (auto-scroll removed)"""
+    """Triangle popup control panel for channel visibility and cursor controls"""
     
     # Signals for control changes
+    
     cursorToggled = pyqtSignal(int, str, bool)   # channel, cursor_type, enabled
+    scrollingToggled = pyqtSignal(bool)     # auto_scrolling_enabled
     
     def __init__(self, parent=None):
         super().__init__(parent)
         self.parent_display = parent
         self.is_expanded = False
         
-        # Panel dimensions
+        # Panel dimensions - SIGNIFICANTLY INCREASED for maximum usability
         self.triangle_size = 30
-        self.panel_width = 320
-        self.panel_height = 400
+        self.panel_width = 320  # Increased from 280px (60% larger than original)
+        self.panel_height = 400  # Increased height to accommodate all channel cursors
         
         # Setup widget properties
         self.setFixedSize(self.triangle_size, self.triangle_size)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         
+        
+        
         # Individual channel cursor states - X and Y cursors for each channel
         self.cursor_states = {
+            # Channel 1 cursors
             'CH1_X': False, 'CH1_Y': False,
+            # Channel 2 cursors  
             'CH2_X': False, 'CH2_Y': False,
+            # Channel 3 cursors
             'CH3_X': False, 'CH3_Y': False,
+            # Channel 4 cursors
             'CH4_X': False, 'CH4_Y': False,
+            # FFT cursors (global)
             'FFT_X': False, 'FFT_Y': False
         }
+        
+        # Scrolling control state
+        self.scrolling_enabled = True  # Auto-scrolling enabled by default
         
         # Setup animation
         self.animation = QPropertyAnimation(self, b"geometry")
@@ -76,12 +88,15 @@ class TriangleControlPanel(QWidget):
         self._updatePositions()
     
     def _createExpandedPanel(self):
-        """Create the expanded control panel (without auto-scroll checkbox)"""
+        """Create the expanded control panel"""
         self.expanded_panel = QFrame(self.parent_display)
         self.expanded_panel.setFixedSize(self.panel_width, self.panel_height)
         self.expanded_panel.hide()
         
+        # Debug: Print panel dimensions
         print(f"🔧 TRIANGLE PANEL: Creating expanded panel with size {self.panel_width}x{self.panel_height}")
+        
+        # Panel styling - NO BORDERS AT ALL
         self.expanded_panel.setStyleSheet("""
             QFrame {
                 background: #4A4A4A;
@@ -91,11 +106,12 @@ class TriangleControlPanel(QWidget):
         """)
         
         layout = QVBoxLayout(self.expanded_panel)
-        layout.setContentsMargins(25, 25, 25, 25)
-        layout.setSpacing(20)
+        layout.setContentsMargins(25, 25, 25, 25)  # Maximum margins for generous spacing
+        layout.setSpacing(20)  # Increased spacing between sections
+       
         
         # --- Cursor Toggles Section (X1, Y1, X2, Y2, FFT X, FFT Y) ---
-        layout.addSpacing(10)
+        layout.addSpacing(10)  # Spacing between sections
         cursor_frame = QFrame()
         cursor_frame.setStyleSheet("QFrame { background: transparent; }")
         cursor_layout = QVBoxLayout(cursor_frame)
@@ -160,6 +176,45 @@ class TriangleControlPanel(QWidget):
         cursor_layout.addWidget(fft_y_checkbox)
         
         layout.addWidget(cursor_frame)
+        
+        # Scrolling control section
+        layout.addSpacing(10)  # Spacing between sections
+        scrolling_frame = QFrame()
+        scrolling_frame.setStyleSheet("QFrame { background: transparent; }")
+        scrolling_layout = QVBoxLayout(scrolling_frame)
+        scrolling_layout.setSpacing(10)
+        scrolling_layout.setContentsMargins(0, 10, 0, 10)
+        
+        # Auto-scrolling toggle
+        self.scrolling_checkbox = QCheckBox("Auto-Scroll")
+        self.scrolling_checkbox.setChecked(self.scrolling_enabled)
+        self.scrolling_checkbox.setStyleSheet("""
+            QCheckBox {
+                color: rgba(255, 165, 0, 0.9);
+                font-size: 12px;
+                font-weight: bold;
+                background: transparent;
+                padding: 8px;
+            }
+            QCheckBox::indicator {
+                width: 16px;
+                height: 16px;
+                border-radius: 3px;
+                border: 2px solid rgba(255, 165, 0, 0.7);
+            }
+            QCheckBox::indicator:checked {
+                background-color: rgba(255, 165, 0, 0.9);
+                border: 2px solid rgba(255, 165, 0, 0.9);
+            }
+            QCheckBox::indicator:unchecked {
+                background-color: #2A2A2A;
+                border: 2px solid rgba(255, 165, 0, 0.7);
+            }
+        """)
+        self.scrolling_checkbox.toggled.connect(self._onScrollingToggled)
+        scrolling_layout.addWidget(self.scrolling_checkbox)
+        
+        layout.addWidget(scrolling_frame)
         
         # Add stretch to push everything to top
         layout.addStretch()
@@ -233,12 +288,21 @@ class TriangleControlPanel(QWidget):
         """Handle animation completion"""
         pass
     
+    
+    
+    
     def _onCursorToggled(self, channel, cursor_type, checked):
         """Handle cursor toggle for X1, Y1, X2, Y2, FFT_X, FFT_Y"""
+        # Map the checkbox to the correct cursor key
         cursor_key = cursor_type
         self.cursor_states[cursor_key] = checked
         self.cursorToggled.emit(channel, cursor_type, checked)
         print(f"Cursor {cursor_key} {'enabled' if checked else 'disabled'}")
+    
+    def _onScrollingToggled(self, checked):
+        """Handle scrolling toggle"""
+        self.scrolling_enabled = checked
+        self.scrollingToggled.emit(checked)
     
     def updatePosition(self):
         """Update position when parent resizes"""
@@ -602,8 +666,9 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         self.triangle_control_panel.show()
         
         # Connect triangle control panel signals
+        
         self.triangle_control_panel.cursorToggled.connect(self._onTriangleCursorToggled)
-        # self.triangle_control_panel.scrollingToggled.connect(self.setAutoScrollEnabled) # REMOVE
+        self.triangle_control_panel.scrollingToggled.connect(self.setAutoScrollEnabled)
     
     def setupPyQtGraphConfig(self):
         """OPTIMIZED: Configure PyQtGraph for maximum performance"""
@@ -1201,10 +1266,45 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
                         self.setTimeWindowSize(0.01)  # 10ms window
                         print(f"🔄 SCROLLING: Auto-adjusted time window to 10ms for better visibility")
             
+            # Handle math channel data if present
+            if 'math' in channels_data:
+                math_channel_data = channels_data['math']
+                print(f"🧮 DISPLAY: Processing math channel data")
+
+                if 'voltage_data' in math_channel_data and 'time_data' in math_channel_data:
+                    voltage_data = math_channel_data['voltage_data']
+                    time_data = math_channel_data['time_data']
+
+                    if len(voltage_data) > 0 and len(time_data) > 0:
+                        # Convert to numpy arrays
+                        voltage_array = np.array(voltage_data)
+                        time_array = np.array(time_data)
+
+                        # Apply vertical positioning if set
+                        if hasattr(self, 'math_channel_position'):
+                            positioned_voltage = voltage_array + self.math_channel_position['y'] * 1.0  # 1V per division for math
+                            print(f"🧮 DISPLAY: Applied position offset: {self.math_channel_position['y']:.2f} divisions")
+                        else:
+                            positioned_voltage = voltage_array
+
+                        # Update math curve with positioned data
+                        self.math_curve.setData(time_array, positioned_voltage)
+
+                        # Enable math channel if it's not already enabled
+                        if not self.math_channel_enabled:
+                            self.setMathChannelEnabled(True)
+
+                        print(f"🧮 DISPLAY: Updated math curve with {len(voltage_data)} data points")
+                        curves_updated = True
+                    else:
+                        print("🧮 DISPLAY: Math channel has no data")
+                else:
+                    print("🧮 DISPLAY: Math channel missing voltage/time data")
+
             # Update FFT if enabled and curves were updated
             if curves_updated and self.fft_enabled:
                 self.updateFFTDataFromBackend(channels_data)
-                
+
         except Exception as e:
             print(f"❌ SIGNAL ERROR: {e}")
             import traceback
@@ -1324,9 +1424,9 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             channel_data = self.data_buffers[ch]
             if channel_data is None:
                 # CRITICAL FIX: Use animated data for file sources in FFT too
-                source_type = 'None'
+                source_type = 'demo'
                 if hasattr(self.data_source_manager, 'channel_sources'):
-                    source_type = self.data_source_manager.channel_sources.get(ch, {}).get('type', 'None')
+                    source_type = self.data_source_manager.channel_sources.get(ch, {}).get('type', 'demo')
                 
                 if source_type == 'file':
                     channel_data = self.data_source_manager.get_animated_channel_data(ch, 500)
@@ -1369,8 +1469,16 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         if self.fft_enabled and hasattr(self, 'fft_panel'):
             self.fft_panel.updateFFTData(self.fft_data)
     
+    def toggleFFT(self):
+        """Toggle FFT analysis display (legacy method for compatibility)"""
+        # FFT toggling is now handled by triangle control panel
+        # This method is kept for compatibility but functionality moved to _onTriangleFFTToggled
+        pass
     
-    
+    def toggleCursors(self):
+        """Toggle cursor visibility (legacy method for compatibility)"""
+        # This method is now handled by the triangle control panel
+        pass
     
     def setCursorVisibility(self, visible):
         """Set cursor visibility for all cursors"""
@@ -1428,8 +1536,29 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
     def setVoltageDiv(self, channel, voltage_div):
         """Set voltage per division for a channel"""
         if 0 <= channel < 4:
+            old_voltage_div = self.voltage_div[channel]
             self.voltage_div[channel] = voltage_div
+
+            # Mark data as dirty to force reprocessing with new voltage scaling
+            self.data_dirty_flags[channel] = True
+
+            # Update view range to accommodate new voltage scaling
             self.updateViewRange()
+
+            # Force immediate update of the curve if channel is enabled and has data
+            if self.channel_enabled[channel] and self.data_buffers[channel] is not None and len(self.data_buffers[channel]) > 0:
+                # Reprocess the current data with new voltage scaling
+                channel_data = self.data_buffers[channel]
+                time_array = self.generateTimeArray(len(channel_data))
+
+                # Apply vertical positioning with new voltage division
+                voltage_data = channel_data + self.channel_position['y'][channel] * self.voltage_div[channel]
+
+                # Update curve immediately
+                self.channel_curves[channel].setData(time_array, voltage_data)
+                print(f"🔧 VOLTAGE: CH{channel+1} voltage division updated from {old_voltage_div:.6f}V to {voltage_div:.6f}V - curve updated immediately")
+            else:
+                print(f"🔧 VOLTAGE: CH{channel+1} voltage division updated to {voltage_div:.6f}V - will apply on next data update")
     
     def setTimeScale(self, time_div_seconds):
         """Set time scale (seconds/div) and update view range"""
@@ -1441,6 +1570,46 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         """OPTIMIZED: Enable/disable math channel"""
         self.math_channel_enabled = enabled
         self.math_curve.setVisible(enabled)
+        print(f"🧮 MATH: Channel {'enabled' if enabled else 'disabled'}")
+
+    def enableMathChannel(self, enabled=True):
+        """Enable or disable math channel display (compatibility method)"""
+        self.setMathChannelEnabled(enabled)
+
+    def setMathChannelData(self, math_data):
+        """Set math channel data and update the curve"""
+        try:
+            if math_data and len(math_data) > 0:
+                # Extract time and voltage data from the math_data list of tuples
+                time_data = [point[0] for point in math_data]
+                voltage_data = [point[1] for point in math_data]
+
+                # Convert to numpy arrays
+                time_array = np.array(time_data)
+                voltage_array = np.array(voltage_data)
+
+                # Update the math curve
+                self.math_curve.setData(time_array, voltage_array)
+                print(f"🧮 MATH: Updated curve with {len(math_data)} data points")
+            else:
+                # Clear the curve if no data
+                self.math_curve.setData([], [])
+                print("🧮 MATH: Cleared curve (no data)")
+        except Exception as e:
+            print(f"❌ MATH: Error setting math channel data: {e}")
+
+    def clearMathChannel(self):
+        """Clear math channel data"""
+        self.math_curve.setData([], [])
+        print("🧮 MATH: Channel cleared")
+
+    def setMathChannelPosition(self, y_position):
+        """Set math channel vertical position (in divisions)"""
+        # Store math channel position for use in data processing
+        if not hasattr(self, 'math_channel_position'):
+            self.math_channel_position = {'y': 0.0}
+        self.math_channel_position['y'] = y_position
+        print(f"🧮 MATH: Position set to {y_position:.2f} divisions")
     
     def resizeEvent(self, event):
         """Handle resize events to update FFT panel and triangle control panel positions"""
@@ -1536,7 +1705,13 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             'primary_frequency': primary_freq
         }
     
-    
+    def _onTriangleFFTToggled(self, enabled):
+        """Handle FFT toggle from triangle control panel"""
+        self.fft_enabled = enabled
+        if enabled:
+            self.fft_panel.show_panel()
+        else:
+            self.fft_panel.hide_panel()
     
     def _onTriangleCursorToggled(self, channel, cursor_type, enabled):
         """Handle cursor toggle from triangle control panel for X1, Y1, X2, Y2, FFT_X, FFT_Y"""
@@ -1548,4 +1723,172 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         if hasattr(self, 'setCursorVisibility'):
             self.setCursorVisibility(channel, cursor_type.lower(), enabled)
     
+    # ===== TIMER CONTROL METHODS FOR RUN/STOP COMPATIBILITY =====
     
+    def startAcquisition(self):
+        """Start data acquisition - improved Run/Stop compatibility"""
+        if not self.data_timer.isActive():
+            self.data_timer.start(100)  # 10 FPS
+            print("🟢 STARTED: PyQtGraph data acquisition timer")
+            return True
+        else:
+            print("🟢 ALREADY RUNNING: PyQtGraph data acquisition")
+            return False
+    
+    def stopAcquisition(self):
+        """Stop data acquisition - improved Run/Stop compatibility"""
+        if self.data_timer.isActive():
+            self.data_timer.stop()
+            print("🔴 STOPPED: PyQtGraph data acquisition timer")
+            return True
+        else:
+            print("🔴 ALREADY STOPPED: PyQtGraph data acquisition")
+            return False
+    
+    def isAcquisitionRunning(self):
+        """Check if data acquisition is running"""
+        return self.data_timer.isActive()
+    
+    def enableBackendData(self, data_source_manager=None):
+        """Enable backend data integration - compatibility method"""
+        print("🔧 BACKEND DATA: Integration enabled for PyQtGraph display")
+        
+        # Set the data source manager if provided
+        if data_source_manager:
+            self.data_source_manager = data_source_manager
+            print(f"🔧 BACKEND: Data source manager connected: {type(data_source_manager).__name__}")
+        
+        # Enable backend data mode
+        self.backend_enabled = True
+        
+        # Ensure data acquisition is running
+        if not self.isAcquisitionRunning():
+            self.startAcquisition()
+    
+    def disableBackendData(self):
+        """Disable backend data integration - compatibility method"""
+        print("🔧 BACKEND DATA: Integration disabled for PyQtGraph display")
+        # This could optionally stop data acquisition, but we'll leave it running
+        # for continuous display updates
+    
+    # Alias methods for backward compatibility with main.py timer access patterns
+    def start_timer(self):
+        """Alias for startAcquisition"""
+        return self.startAcquisition()
+    
+    def stop_timer(self):
+        """Alias for stopAcquisition"""
+        return self.stopAcquisition()
+
+    # NEW FFT METHODS FOR PYQTGRAPH DISPLAY
+
+    def showFFTWindow(self):
+        """Show the new FFT window"""
+        if not hasattr(self, 'fft_window_widget'):
+            from display import FFTWindow
+            self.fft_window_widget = FFTWindow(self)
+        self.fft_window_widget.showWindow()
+        print("🔍 FFT: Window shown (PyQtGraph)")
+
+    def hideFFTWindow(self):
+        """Hide the FFT window"""
+        if hasattr(self, 'fft_window_widget'):
+            self.fft_window_widget.hideWindow()
+        print("🔍 FFT: Window hidden (PyQtGraph)")
+
+    def calculateAndDisplayFFT(self, data=None, window="hann", channel_idx=0):
+        """Calculate FFT using the new implementation and display results"""
+        try:
+            from display import compute_fft, scale_fft
+
+            # If no data provided, get data from the specified channel curve
+            if data is None:
+                if (hasattr(self, 'channel_curves') and
+                    len(self.channel_curves) > channel_idx and
+                    self.channel_curves[channel_idx] is not None):
+
+                    # Get data from the curve
+                    curve_data = self.channel_curves[channel_idx].getData()
+                    if curve_data[1] is not None and len(curve_data[1]) > 4:
+                        data = curve_data[1]  # Use voltage data (y-axis)
+                        print(f"🔍 FFT: Using data from CH{channel_idx+1} curve: {len(data)} samples")
+                    else:
+                        print(f"🔍 FFT: No data available in CH{channel_idx+1} curve")
+                        return
+                else:
+                    print(f"🔍 FFT: CH{channel_idx+1} curve not available")
+                    return
+
+            # Convert data to numpy array
+            if isinstance(data, list):
+                data = np.array(data)
+
+            if len(data) < 4:
+                print("🔍 FFT: Insufficient data for calculation (PyQtGraph)")
+                return
+
+            # Use sampling rate from backend or default
+            fs = 10000.0  # 10kHz default sampling rate
+
+            print(f"🔍 FFT: Calculating with {len(data)} samples, fs={fs}Hz, window={window} (PyQtGraph)")
+            print(f"🔍 FFT: Data range: {np.min(data):.3f} to {np.max(data):.3f}")
+
+            # Compute FFT using new implementation
+            freqs, fft_vals = compute_fft(data, fs, window)
+
+            # Scale FFT results (default to dB)
+            fft_mag = scale_fft(fft_vals, len(data), fs, scale="dB")
+
+            print(f"🔍 FFT: Calculated {len(freqs)} frequency points (PyQtGraph)")
+            print(f"🔍 FFT: Frequency range: 0 to {freqs[-1]:.1f}Hz")
+            print(f"🔍 FFT: Magnitude range: {np.min(fft_mag):.1f} to {np.max(fft_mag):.1f} dB")
+
+            # Update FFT window if it exists
+            if hasattr(self, 'fft_window_widget'):
+                self.fft_window_widget.updateFFTData(freqs, fft_mag)
+                print(f"🔍 FFT: Updated window with frequency range 0-{freqs[-1]:.1f}Hz (PyQtGraph)")
+            else:
+                print("🔍 FFT: No FFT window widget available")
+
+        except Exception as e:
+            print(f"🔍 FFT: Calculation error - {e} (PyQtGraph)")
+            import traceback
+            traceback.print_exc()
+
+    def toggleFFTWindow(self):
+        """Toggle FFT window visibility (keyboard shortcut F)"""
+        if not hasattr(self, 'fft_window_widget'):
+            from display import FFTWindow
+            self.fft_window_widget = FFTWindow(self)
+
+        if hasattr(self.fft_window_widget, 'is_visible') and self.fft_window_widget.is_visible:
+            self.fft_window_widget.hideWindow()
+        else:
+            self.fft_window_widget.showWindow()
+
+    def setFFTSettings(self, enabled, channel, window, pts, averaging):
+        """Set FFT settings for new implementation"""
+        self.fft_enabled = enabled
+        self.current_fft_window = window.lower() if window else "hann"
+
+        # Convert channel name to index
+        self.current_fft_channel = 0
+        if channel == "CH2":
+            self.current_fft_channel = 1
+        elif channel == "CH3":
+            self.current_fft_channel = 2
+        elif channel == "CH4":
+            self.current_fft_channel = 3
+
+        print(f"🔍 FFT: Settings updated - enabled={enabled}, channel={channel} (idx={self.current_fft_channel}), window={self.current_fft_window} (PyQtGraph)")
+
+        # If FFT is enabled, show window and trigger immediate calculation
+        if enabled:
+            # Show FFT window
+            self.showFFTWindow()
+
+            # Trigger FFT calculation with current channel data
+            self.calculateAndDisplayFFT(window=self.current_fft_window, channel_idx=self.current_fft_channel)
+        else:
+            # Hide FFT window when disabled
+            self.hideFFTWindow()
