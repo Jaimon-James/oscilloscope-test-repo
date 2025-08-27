@@ -32,7 +32,7 @@ DEFAULT BUTTON (D):
 • Clears any custom configurations
 • Provides clean starting point
 
-UNDO BUTTON (U):
+UNDO BUTTON (U) (set for Version 4.0):
 • Undoes the last performed action
 • Restores previous state
 • Currently supports basic undo operations
@@ -44,4 +44,4 @@ CONFIG BUTTON (C):
 • Configure channel assignments and properties
 • Essential for connecting to external devices
 
-All buttons include tooltips showing their keyboard shortcuts for quick access.
+All buttons include tooltips showing their keyboard shortcuts for quick access(set for Version 4.0)

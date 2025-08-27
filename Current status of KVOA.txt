@@ -1,0 +1,11 @@
+Current status of KVOA
+
+1) Plotting works but the issue is that flickering while plotting the data signals like breaks happen
+
+2) FFT panel: the fft panel does show results but the issue is even when no channels are selected and the fft is  toggled on it show result in the fft display window
+
+3) theres a panel present for zoom and cursor but the thing is they dont have any use at all.
+
+4) UNDO button: they dont have any use at Version 3.0. Set for Version 4.0 as the function of undo is intended to make the last made action one by one.
+
+

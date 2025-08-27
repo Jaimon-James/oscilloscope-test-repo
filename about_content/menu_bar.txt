@@ -12,8 +12,8 @@ EDIT MENU:
 • Reset Settings - Restore all settings to defaults
 
 VIEW MENU:
-• Toggle FFT Panel (F) - Show/hide FFT analysis panel
-• Toggle Measurements (M) - Show/hide measurement display
+• Toggle FFT Panel - Show/hide FFT analysis panel
+• Toggle Measurements - Show/hide measurement display
 
 TOOLS MENU:
 • Auto Setup - Automatically configure optimal settings

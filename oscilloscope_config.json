@@ -1,6 +1,6 @@
 {
-    "com_port": "COM3",
-    "sampling_rate": "8000",
+    "com_port": "AUTO_DETECT",
+    "sampling_rate": "115200",
     "bit_depth": "16-bit",
     "data_format": "2's Complement",
     "endianness": "Big Endian"

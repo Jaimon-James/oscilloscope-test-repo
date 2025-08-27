@@ -140,11 +140,14 @@ class ConfigurationDialog(QDialog):
         # Create tab widget for channels
         self.tab_widget = QTabWidget()
         
-        # Create tabs for each channel
+        # Create tabs for each channel with identical layouts
         for ch in range(4):
             tab = self.createChannelTab(ch)
             self.tab_widget.addTab(tab, f"CH{ch + 1}")
-        
+
+        # Force all channels to have identical layout design
+        self.force_all_channels_identical_layout()
+
         main_layout.addWidget(self.tab_widget)
         
         # Button box
@@ -157,18 +160,20 @@ class ConfigurationDialog(QDialog):
         main_layout.addWidget(self.button_box)
     
     def createChannelTab(self, channel_idx):
-        """Create configuration tab for a specific channel"""
+        """Create configuration tab with identical layout design for all channels"""
         tab_widget = QWidget()
         tab_layout = QVBoxLayout(tab_widget)
-        tab_layout.setSpacing(dpi_manager.get_scaled_spacing(5))  # Ultra-minimal spacing between sections
+
+        # STANDARDIZED LAYOUT PROPERTIES - Same for all channels
+        tab_layout.setSpacing(dpi_manager.get_scaled_spacing(5))
         tab_layout.setContentsMargins(
-            dpi_manager.scale_size(15), 
-            dpi_manager.scale_size(5), 
-            dpi_manager.scale_size(15), 
+            dpi_manager.scale_size(15),
+            dpi_manager.scale_size(5),
+            dpi_manager.scale_size(15),
             dpi_manager.scale_size(5)
         )
-        
-        # Channel header
+
+        # STANDARDIZED CHANNEL HEADER - Same styling for all channels
         header_label = QLabel(f"Channel {channel_idx + 1} Configuration")
         header_label.setAlignment(Qt.AlignmentFlag.AlignRight)
         header_label.setStyleSheet(f"""
@@ -184,33 +189,86 @@ class ConfigurationDialog(QDialog):
             }}
         """)
         tab_layout.addWidget(header_label)
-        
-        # === SOURCE TYPE SECTION ===
-        source_section = self.create_source_type_section(channel_idx)
+
+        # STANDARDIZED SECTIONS - Same order and properties for all channels
+        # 1. Source Type Section
+        source_section = self.create_standardized_source_section(channel_idx)
         tab_layout.addWidget(source_section)
-        
-        # === FILE CONFIGURATION SECTION ===
-        file_section = self.create_file_configuration_section(channel_idx)
+
+        # 2. File Configuration Section (always visible)
+        file_section = self.create_standardized_file_section(channel_idx)
         tab_layout.addWidget(file_section)
         self.file_sections[channel_idx] = file_section
-        
-        # === COM PORT CONFIGURATION SECTION ===
-        com_section = self.create_com_port_section(channel_idx)
+
+        # 3. COM Port Configuration Section (always visible)
+        com_section = self.create_standardized_com_section(channel_idx)
         tab_layout.addWidget(com_section)
         self.com_sections[channel_idx] = com_section
-        
-        # === DATA CONFIGURATION SECTION ===
-        data_section = self.create_data_configuration_section(channel_idx)
+
+        # 4. Data Configuration Section
+        data_section = self.create_standardized_data_section(channel_idx)
         tab_layout.addWidget(data_section)
-        
-        # Add stretch to push everything to top
+
+        # STANDARDIZED STRETCH - Same for all channels
         tab_layout.addStretch()
-        
-        # Update conditional enabling based on current source type
-        self.update_conditional_sections(channel_idx)
-        
+
+        # ENSURE ALL SECTIONS ARE ALWAYS ENABLED AND VISIBLE
+        self.ensure_consistent_layout(channel_idx)
+
         return tab_widget
-    
+
+    def create_standardized_source_section(self, channel_idx):
+        """Create standardized SOURCE TYPE section - identical for all channels"""
+        return self.create_source_type_section(channel_idx)
+
+    def create_standardized_file_section(self, channel_idx):
+        """Create standardized FILE section - identical for all channels"""
+        return self.create_file_configuration_section(channel_idx)
+
+    def create_standardized_com_section(self, channel_idx):
+        """Create standardized COM section - identical for all channels"""
+        return self.create_com_port_section(channel_idx)
+
+    def create_standardized_data_section(self, channel_idx):
+        """Create standardized DATA section - identical for all channels"""
+        return self.create_data_configuration_section(channel_idx)
+
+    def ensure_consistent_layout(self, channel_idx):
+        """Ensure all sections are always enabled and visible for consistent layout"""
+        # Force all sections to be enabled and visible regardless of source type
+        # This guarantees all channels look identical to Channel 1
+
+        # Always enable and show FILE section
+        if channel_idx in self.file_sections:
+            file_section = self.file_sections[channel_idx]
+            file_section.setEnabled(True)
+            file_section.setVisible(True)
+            file_section.show()  # Explicitly show the widget
+            # Remove any opacity styling that might hide the section
+            current_style = file_section.styleSheet()
+            if "opacity:" in current_style:
+                # Remove opacity styling
+                new_style = "; ".join([s for s in current_style.split(";") if "opacity:" not in s])
+                file_section.setStyleSheet(new_style)
+
+        # Always enable and show COM section
+        if channel_idx in self.com_sections:
+            com_section = self.com_sections[channel_idx]
+            com_section.setEnabled(True)
+            com_section.setVisible(True)
+            com_section.show()  # Explicitly show the widget
+            # Remove any opacity styling that might hide the section
+            current_style = com_section.styleSheet()
+            if "opacity:" in current_style:
+                # Remove opacity styling
+                new_style = "; ".join([s for s in current_style.split(";") if "opacity:" not in s])
+                com_section.setStyleSheet(new_style)
+
+    def force_all_channels_identical_layout(self):
+        """Force all channels to have identical layout to Channel 1"""
+        for ch in range(4):
+            self.ensure_consistent_layout(ch)
+
     def create_source_type_section(self, channel_idx):
         """Create ultra-compact SOURCE TYPE section - NO HEADER"""
         section_widget = QWidget()
@@ -463,28 +521,16 @@ class ConfigurationDialog(QDialog):
         self.save_config_to_json()
     
     def on_source_type_changed(self, channel_idx, source_type):
-        """Handle source type change and update conditional sections"""
+        """Handle source type change while maintaining identical layout across all channels"""
         self.channel_configs[channel_idx]["source_type"] = source_type
-        self.update_conditional_sections(channel_idx)
+        # Ensure all sections remain enabled and visible for consistent layout
+        self.ensure_consistent_layout(channel_idx)
         self.save_config_to_json()
     
     def update_conditional_sections(self, channel_idx):
-        """Enable/disable sections based on source type"""
-        source_type = self.channel_configs[channel_idx]["source_type"]
-        
-        # Enable/disable FILE section
-        if channel_idx in self.file_sections:
-            file_section = self.file_sections[channel_idx]
-            file_enabled = (source_type == "File")
-            file_section.setEnabled(file_enabled)
-            file_section.setStyleSheet(f"opacity: {'1.0' if file_enabled else '0.5'};")
-        
-        # Enable/disable COM section  
-        if channel_idx in self.com_sections:
-            com_section = self.com_sections[channel_idx]
-            com_enabled = (source_type == "COMPort")
-            com_section.setEnabled(com_enabled)
-            com_section.setStyleSheet(f"opacity: {'1.0' if com_enabled else '0.5'};")
+        """Ensure all sections are always visible and enabled for consistent layout"""
+        # Use the standardized layout enforcement method
+        self.ensure_consistent_layout(channel_idx)
     
     def browse_for_file(self, channel_idx, file_path_edit):
         """Open file dialog to browse for .bin files"""

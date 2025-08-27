@@ -1558,10 +1558,10 @@ class ResponsiveOscilloscopeDisplay(QWidget):
         self.data_generation_timer.timeout.connect(self.generateAndQueueWaveformData)
         # Timer will only start when backend data is loaded - no automatic mathematical generation
         
-        # Main animation timer for compatibility with main app RUN/STOP functionality
+        # ANTI-FLICKERING: 30 FPS animation timer for smooth waveform motion
         self.timer = QTimer()
         self.timer.timeout.connect(self.updateWaveformAnimation)
-        self.timer.start(50)  # Start animation at 20 FPS for smooth waveform motion
+        self.timer.start(33)  # 30 FPS for smooth animation without overload
         
         # Performance monitoring timer
         self.performance_timer = QTimer()

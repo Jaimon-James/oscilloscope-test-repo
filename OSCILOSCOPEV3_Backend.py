@@ -225,7 +225,7 @@ class OSCILOSCOPEV3_Backend(QObject):
         self.data_size = 1000
         self.channel_names = ["Ch1", "Ch2", "Ch3", "Ch4"]
         self.channel_colors = ["red", "blue", "green", "yellow"]
-        self.timer_interval = 50  # ms
+        self.timer_interval = 33  # ANTI-FLICKERING: 30 FPS (33ms) - optimal for smooth plotting
         
         # Channel-specific configurations
         self.channel_configs = {}
@@ -252,7 +252,8 @@ class OSCILOSCOPEV3_Backend(QObject):
         
         # Channel data and state
         self.plot_data = [np.zeros(self.data_size // 2) for _ in range(self.num_channels)]
-        self.channel_enabled = [True, True, True, True]
+        # Start with all channels disabled - processing controlled by channel buttons
+        self.channel_enabled = [False, False, False, False]
         self.channel_running = [True] * self.num_channels
         self.channel_last_data = [None] * self.num_channels
         self.channel_frequencies = [0.0] * self.num_channels
@@ -292,10 +293,11 @@ class OSCILOSCOPEV3_Backend(QObject):
         self.math_source2 = 1
         self.math_position = 0.0
         
-        # Timer for data acquisition
+        # ANTI-FLICKERING: Simple, efficient timer system
         self.timer = QTimer(self)
-        self.timer.timeout.connect(self.update_data)
-        self.timer.start(self.timer_interval)
+        self.timer.timeout.connect(self.update_data)  # Direct call - no double wrapping
+        # DON'T START TIMER AUTOMATICALLY - only start when first channel button is clicked
+        # self.timer.start(self.timer_interval)  # DISABLED: Timer starts on-demand
         
         # Port monitoring timer
         self.port_refresh_timer = QTimer(self)
@@ -304,7 +306,11 @@ class OSCILOSCOPEV3_Backend(QObject):
         
         # Load configuration
         self.load_config()
-    
+
+        print("OSCILOSCOPEV3_Backend initialized successfully")
+
+
+
     def reload_config(self):
         """Reload configuration and reinitialize data sources."""
         print("🔄 BACKEND: Reloading configuration...")
@@ -317,21 +323,56 @@ class OSCILOSCOPEV3_Backend(QObject):
     def auto_detect_oscilloscope_port(self, baudrate=115200, timeout=1):
         """
         Scan all COM ports and return the one that appears to be the oscilloscope.
-        You can enhance this by sending a specific command and checking the response.
+        Enhanced to prioritize USB Serial ports and handle device independence.
+        Uses cached result to avoid multiple detections.
         """
+        # Use cached result if available
+        if hasattr(self, '_cached_detected_port') and self._cached_detected_port:
+            print(f"🔄 Using cached auto-detected port: {self._cached_detected_port}")
+            return self._cached_detected_port
+
         ports = serial.tools.list_ports.comports()
+
+        # First, try to find USB Serial ports (most likely to be oscilloscope)
+        usb_serial_ports = []
+        other_ports = []
+
         for port in ports:
+            if 'USB Serial' in port.description or 'USB' in port.description:
+                usb_serial_ports.append(port)
+            else:
+                other_ports.append(port)
+
+        # Try USB Serial ports first, then other ports
+        all_ports_prioritized = usb_serial_ports + other_ports
+
+        for port in all_ports_prioritized:
+            # Skip if port is already in use by this backend
+            if port.device in self.serial_ports and self.serial_ports[port.device].is_open:
+                print(f"✅ Port {port.device} already in use by backend, using it")
+                self._cached_detected_port = port.device
+                return port.device
+
             try:
-                with serial.Serial(port.device, baudrate=baudrate, timeout=timeout) as ser:
-                    # Optionally, send a command and check for a response
-                    # ser.write(b'*IDN?\n')
-                    # response = ser.readline()
-                    # if b'OSCILLOSCOPE' in response:
-                    #     return port.device
-                    # Or just check if the port opens and data is coming in
+                print(f"🔍 Testing COM port: {port.device} - {port.description}")
+                # Quick test - just try to open and close immediately
+                test_port = serial.Serial(port.device, baudrate=baudrate, timeout=timeout)
+                if test_port.is_open:
+                    test_port.close()  # Close immediately after test
+                    print(f"✅ Successfully tested: {port.device}")
+                    self._cached_detected_port = port.device
                     return port.device
-            except (OSError, serial.SerialException):
+            except (OSError, serial.SerialException) as e:
+                print(f"❌ Failed to test {port.device}: {e}")
                 continue
+
+        # If no ports work, return the first available port as last resort
+        if ports:
+            fallback_port = ports[0].device
+            print(f"🔄 No ports responded, using fallback: {fallback_port}")
+            self._cached_detected_port = fallback_port
+            return fallback_port
+
         return None
 
     def load_config(self):
@@ -344,18 +385,38 @@ class OSCILOSCOPEV3_Backend(QObject):
                 with open(new_config_file, 'r') as f:
                     config = json.load(f)
                 print(f"Configuration loaded from {new_config_file}")
-                # Auto-detect COM port if not set or not available
+                # Auto-detect COM port if not set, not available, or set to AUTO_DETECT
+                # Do this once for all channels to avoid multiple detections
+                detected_port = None
+                available_ports = [p.device for p in serial.tools.list_ports.comports()]
+
                 for ch_key, ch_cfg in config.get('channels', {}).items():
                     if ch_cfg.get('source_type') == 'COMPort':
                         com_port = ch_cfg.get('com_port', '')
-                        available_ports = [p.device for p in serial.tools.list_ports.comports()]
-                        if not com_port or com_port not in available_ports:
-                            detected_port = self.auto_detect_oscilloscope_port()
+
+                        # Auto-detect if port is not set, not available, or explicitly set to AUTO_DETECT
+                        needs_auto_detect = (
+                            not com_port or
+                            com_port == "AUTO_DETECT" or
+                            com_port not in available_ports
+                        )
+
+                        if needs_auto_detect:
+                            # Only auto-detect once for all channels
+                            if detected_port is None:
+                                detected_port = self.auto_detect_oscilloscope_port()
+                                if detected_port:
+                                    print(f"🔎 Auto-detected oscilloscope COM port: {detected_port}")
+                                else:
+                                    print("❌ Could not auto-detect oscilloscope COM port.")
+                                    # Try to use the first available port as fallback
+                                    if available_ports:
+                                        detected_port = available_ports[0]
+                                        print(f"🔄 Using fallback COM port: {detected_port}")
+
+                            # Apply the detected port to this channel
                             if detected_port:
-                                print(f"🔎 Auto-detected oscilloscope COM port: {detected_port}")
                                 ch_cfg['com_port'] = detected_port
-                            else:
-                                print("❌ Could not auto-detect oscilloscope COM port.")
                 self.apply_new_config_format(config)
                 return config
             elif os.path.exists(old_config_file):
@@ -406,8 +467,8 @@ class OSCILOSCOPEV3_Backend(QObject):
                         "enabled": channel_config.get("enabled", False)
                     })
                     
-                    # Update main channel enabled state
-                    self.channel_enabled[ch] = self.channel_configs[ch]["enabled"]
+                    # DON'T auto-enable channels from config - controlled by channel buttons only
+                    # self.channel_enabled[ch] = self.channel_configs[ch]["enabled"]  # DISABLED
                     
                     print(f"CH{ch+1}: {self.channel_configs[ch]['source_type']} - "
                           f"{'Enabled' if self.channel_configs[ch]['enabled'] else 'Disabled'}")
@@ -455,6 +516,47 @@ class OSCILOSCOPEV3_Backend(QObject):
         self.configured_port = "COM PORT NOT SELECTED"
         self.serial_port = None
         print("Default configuration applied")
+
+    def set_channel_enabled_by_button(self, channel_idx, enabled):
+        """Enable/disable channel processing based on channel button state.
+
+        This method controls both channel processing and timer management:
+        - Starts timer when first channel is enabled
+        - Stops timer when all channels are disabled
+
+        Args:
+            channel_idx (int): Channel index (0-3)
+            enabled (bool): True to enable channel, False to disable
+        """
+        if 0 <= channel_idx < len(self.channel_enabled):
+            old_state = self.channel_enabled[channel_idx]
+            self.channel_enabled[channel_idx] = enabled
+
+            # Count how many channels are now enabled
+            enabled_count = sum(self.channel_enabled)
+
+            print(f"🔘 BACKEND: CH{channel_idx+1} button {'ENABLED' if enabled else 'DISABLED'}")
+            print(f"🔘 BACKEND: Total enabled channels: {enabled_count}")
+
+            # Timer management based on enabled channels
+            if enabled and not old_state:
+                # Channel was just enabled
+                if enabled_count == 1:
+                    # This is the first channel enabled - start timer
+                    if not self.timer.isActive():
+                        self.timer.start(self.timer_interval)
+                        print(f"⏰ BACKEND: Timer STARTED (first channel enabled)")
+
+            elif not enabled and old_state:
+                # Channel was just disabled
+                if enabled_count == 0:
+                    # No channels enabled - stop timer
+                    if self.timer.isActive():
+                        self.timer.stop()
+                        print(f"⏰ BACKEND: Timer STOPPED (all channels disabled)")
+
+        else:
+            print(f"❌ BACKEND: Invalid channel index {channel_idx}")
         
     def map_data_format(self, format_str):
         """Map new format strings to OSCILOSCOPEV3 format strings."""
@@ -499,6 +601,17 @@ class OSCILOSCOPEV3_Backend(QObject):
                     # Initialize file data reader
                     file_path = config["file_path"]
                     print(f"📁 CH{ch}: Initializing file reader for {file_path}")
+
+                    # Check if path is relative and make it absolute
+                    if file_path and not os.path.isabs(file_path):
+                        # Try relative to current working directory
+                        abs_path = os.path.abspath(file_path)
+                        if os.path.exists(abs_path):
+                            file_path = abs_path
+                            print(f"🔧 CH{ch}: Using absolute path: {file_path}")
+                        else:
+                            print(f"⚠️ CH{ch}: Relative path not found, trying as-is: {file_path}")
+
                     if file_path and os.path.exists(file_path):
                         self.file_readers[ch] = FileDataReader(
                             file_path=file_path,
@@ -696,9 +809,9 @@ class OSCILOSCOPEV3_Backend(QObject):
                 print("🧮 MATH: Updating math channel")
                 self.update_math()
                 
-            # Emit signal if any data was updated
+            # ANTI-FLICKERING: Simple signal emission - no double throttling
             if data_updated:
-                print("📡 BACKEND: Emitting data_updated signal")
+                print("📡 BACKEND: Emitting data_updated signal (30 FPS)")
                 self.data_updated.emit(self.get_display_data())
             else:
                 print("⚠️ BACKEND: No data updated, not emitting signal")
@@ -802,9 +915,10 @@ class OSCILOSCOPEV3_Backend(QObject):
                     self.plot_data[channel_idx] = np.roll(self.plot_data[channel_idx], -n)
                     self.plot_data[channel_idx][-n:] = new_data[-n:]
                 
-                # Calculate frequency for this channel
+                # FREQUENCY FIX: Calculate frequency using actual channel sampling rate
                 if len(self.plot_data[channel_idx]) > 0:
-                    freq = self.calculate_frequency(self.plot_data[channel_idx])
+                    channel_sampling_rate = self.channel_configs[channel_idx].get('sampling_rate', 8000)
+                    freq = self.calculate_frequency(self.plot_data[channel_idx], channel_sampling_rate)
                     self.channel_frequencies[channel_idx] = freq
                     
         except Exception as e:
@@ -840,40 +954,48 @@ class OSCILOSCOPEV3_Backend(QObject):
         else:
             return False
         
-    def calculate_frequency(self, data):
-        """Calculate frequency using FFT with improved accuracy."""
+    def calculate_frequency(self, data, sampling_rate=8000):
+        """FREQUENCY FIX: Calculate frequency using FFT with actual sampling rate."""
         try:
             if len(data) < 4:
                 return 0.0
-            
+
             # Remove DC offset and normalize
             data_normalized = data - np.mean(data)
             if np.max(np.abs(data_normalized)) > 0:
                 data_normalized = data_normalized / np.max(np.abs(data_normalized))
-            
+
             # Apply Hanning window
             window = np.hanning(len(data_normalized))
             windowed_data = data_normalized * window
-            
+
             # Compute FFT
             fft_result = np.fft.rfft(windowed_data)
-            # Use a default sampling rate for frequency calculation (this should be improved)
-            default_sampling_rate = 9000
-            frequencies = np.fft.rfftfreq(len(data), d=1.0/default_sampling_rate)
-            
+            # FREQUENCY FIX: Use actual sampling rate instead of hardcoded value
+            frequencies = np.fft.rfftfreq(len(data), d=1.0/sampling_rate)
+
             # Get magnitude spectrum
             magnitude_spectrum = np.abs(fft_result)
-            
+
             # Find the peak frequency, excluding DC
             nyquist_idx = len(frequencies) // 2
             peak_idx = np.argmax(magnitude_spectrum[1:nyquist_idx]) + 1
-            
+
             # Check if the peak is significant
             noise_floor = np.mean(magnitude_spectrum[1:nyquist_idx])
             if magnitude_spectrum[peak_idx] < noise_floor * 3:
                 return 0.0
-            
-            return float(frequencies[peak_idx])
+
+            # Validate frequency is within Nyquist limit
+            nyquist_freq = sampling_rate / 2
+            calculated_freq = float(frequencies[peak_idx])
+
+            if calculated_freq > nyquist_freq:
+                print(f"⚠️ FREQ: Calculated {calculated_freq:.1f}Hz exceeds Nyquist limit {nyquist_freq:.1f}Hz")
+                return 0.0
+
+            print(f"📊 FREQ: Calculated {calculated_freq:.1f}Hz using {sampling_rate}Hz sampling rate")
+            return calculated_freq
             
         except Exception as e:
             print(f"Frequency calculation error: {e}")
@@ -937,22 +1059,22 @@ class OSCILOSCOPEV3_Backend(QObject):
         
         # Add channel data
         for i in range(self.num_channels):
-            print(f"📊 CH{i}: Processing for display - enabled={self.channel_enabled[i]}, running={self.channel_running[i]}")
-            
+            print(f"📊 CH{i+1}: Processing for display - enabled={self.channel_enabled[i]}, running={self.channel_running[i]}")
+
             if self.channel_enabled[i]:
                 # Use last data if channel is stopped, otherwise use current data
                 if not self.channel_running[i] and self.channel_last_data[i] is not None:
                     channel_data = self.channel_last_data[i]
                     if channel_data is not None:
-                        print(f"📊 CH{i}: Using last data ({len(channel_data)} points)")
+                        print(f"📊 CH{i+1}: Using last data ({len(channel_data)} points)")
                     else:
-                        print(f"📊 CH{i}: Using last data (None)")
+                        print(f"📊 CH{i+1}: Using last data (None)")
                 else:
                     channel_data = self.plot_data[i]
                     if channel_data is not None:
-                        print(f"📊 CH{i}: Using current data ({len(channel_data)} points)")
+                        print(f"📊 CH{i+1}: Using current data ({len(channel_data)} points)")
                     else:
-                        print(f"📊 CH{i}: Using current data (None)")
+                        print(f"📊 CH{i+1}: Using current data (None)")
                 # Ensure channel_data is not None
                 if channel_data is None:
                     channel_data = np.array([])
@@ -987,9 +1109,9 @@ class OSCILOSCOPEV3_Backend(QObject):
                 #     time_base = np.linspace(0, 1.0, num_points)
                 # else:
                 #     time_base = np.linspace(0, actual_duration, num_points)
-                print(f"📊 CH{i}: Normalized time range for display: 0.000 to {display_duration:.3f}s ({num_points} points)")
-                print(f"📊 CH{i}: Voltage range: {np.min(plot_data_adjusted):.3f} to {np.max(plot_data_adjusted):.3f}")
-                print(f"📊 CH{i}: Time range: {np.min(time_base):.6f} to {np.max(time_base):.6f}")
+                print(f"📊 CH{i+1}: Normalized time range for display: 0.000 to {display_duration:.3f}s ({num_points} points)")
+                print(f"📊 CH{i+1}: Voltage range: {np.min(plot_data_adjusted):.3f} to {np.max(plot_data_adjusted):.3f}")
+                print(f"📊 CH{i+1}: Time range: {np.min(time_base):.6f} to {np.max(time_base):.6f}")
                 display_data["channels"][i] = {
                     "voltage_data": plot_data_adjusted.tolist(),
                     "time_data": time_base.tolist(),

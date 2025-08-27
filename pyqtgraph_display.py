@@ -639,15 +639,24 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         self.data_dirty_flags = [True] * 4  # Track which channels need updates
         self.data_hashes = [0] * 4  # Track data changes using simple hashes
         self.last_update_time = 0  # Track last update time for throttling
+
+        # DEVICE INDEPENDENCE: Auto-enable channels with real data
+        self.auto_enable_channels = True
+        self.channel_data_detected = [False] * 4  # Track which channels have real data
         
         # Initialize UI
         self.setupUI()
         
-        # PERFORMANCE: Setup optimized data update timer
+        # FLICKERING FIX: Disable timer-based updates when using signal-based updates
         self.data_timer = QTimer()
         self.data_timer.timeout.connect(self.updateWaveformData)
-        self.data_timer.start(100)  # OPTIMIZED: 10 FPS (was 20 FPS) - reduces CPU load by 50%
-        
+        # Timer will be started only when no backend signals are available
+        self.timer_based_updates_enabled = False
+
+        # ANTI-FLICKERING: Simple update state tracking
+        self.last_update_time = 0
+        self.update_in_progress = False
+
         # OPTIMIZED FFT calculation with caching
         self.fft_enabled = False
         self.fft_data = {}
@@ -976,15 +985,55 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         self.last_time_max = 0.0
         self.updateViewRange()
         print(f"🔄 SCROLLING: Reset to static mode")
-    
+
+    def coordinatedUpdate(self):
+        """FLICKERING FIX: Coordinated update method to prevent conflicts"""
+        try:
+            import time
+            current_time = time.time()
+
+            # Prevent overlapping updates
+            if self.update_in_progress:
+                return
+
+            # ANTI-FLICKERING: 30 FPS coordinated updates - prevents overload
+            if current_time - self.last_update_time < 0.030:  # 30 FPS = 33ms
+                return
+
+            self.update_in_progress = True
+
+            # Only update if backend is active and has data
+            if (self.data_source_manager and
+                hasattr(self.data_source_manager, 'is_active') and
+                self.data_source_manager.is_active):
+
+                # Use signal-based updates only, disable timer polling
+                if self.timer_based_updates_enabled:
+                    self.data_timer.stop()
+                    self.timer_based_updates_enabled = False
+                    print("🔄 COORDINATED: Disabled timer polling, using signal-based updates only")
+            else:
+                # ANTI-FLICKERING: Enable backup timer for demo mode
+                if not self.timer_based_updates_enabled:
+                    self.data_timer.start(100)  # 10 FPS backup timer only
+                    self.timer_based_updates_enabled = True
+                    print("🔄 COORDINATED: Enabled backup timer (10 FPS)")
+
+            self.last_update_time = current_time
+
+        except Exception as e:
+            print(f"❌ COORDINATED UPDATE ERROR: {e}")
+        finally:
+            self.update_in_progress = False
+
     def updateWaveformData(self):
         """
         OPTIMIZED: Timer-based fallback for demo data when backend signals aren't available.
         Signal-based updates (onBackendDataUpdated) are the preferred method for real-time data.
         """
-        # PERFORMANCE: Throttle updates to prevent excessive rendering
+        # ANTI-FLICKERING: 30 FPS throttling for smooth updates without overload
         current_time = time.time()
-        if current_time - self.last_update_time < 0.1:  # 100ms minimum between updates
+        if current_time - self.last_update_time < 0.030:  # 30 FPS = 33ms minimum
             return
         self.last_update_time = current_time
         
@@ -1125,11 +1174,16 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
     @pyqtSlot(dict)
     def onBackendDataUpdated(self, display_data):
         """
-        Slot to receive real-time data updates from backend via signal.
-        This is the preferred method for real-time updates instead of timer polling.
+        ANTI-FLICKERING: Simple signal-based data updates without double throttling.
+        Backend already throttles at 30 FPS, so no additional throttling needed here.
         """
         try:
-            print("📡 DISPLAY: Received backend data update via signal")
+            # Simple overlapping update prevention
+            if self.update_in_progress:
+                return
+
+            self.update_in_progress = True
+            print("📡 DISPLAY: Received backend data update via signal (30 FPS)")
             
             if 'error' in display_data:
                 print(f"⚠️ BACKEND ERROR: {display_data['error']}")
@@ -1142,7 +1196,35 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             print(f"📡 DISPLAY: Processing data for {len(channels_data)} channels")
             print(f"📡 DISPLAY: Available channels in data: {list(channels_data.keys())}")
             print(f"📡 DISPLAY: Display channel enabled states: {self.channel_enabled}")
-            
+
+            # DEVICE INDEPENDENCE: Auto-enable channels with real oscilloscope data
+            if self.auto_enable_channels:
+                for ch in range(4):
+                    if ch in channels_data:
+                        channel_data = channels_data[ch]
+                        voltage_data = channel_data.get('voltage_data', [])
+
+                        # Check if channel has real varying data (not just zeros or constant values)
+                        if len(voltage_data) > 10:  # Need sufficient data points
+                            voltage_array = np.array(voltage_data)
+                            data_std = np.std(voltage_array)
+                            data_range = np.max(voltage_array) - np.min(voltage_array)
+
+                            # Consider it real data if it has variation
+                            has_real_data = data_std > 0.001 or data_range > 0.01
+
+                            if has_real_data and not self.channel_data_detected[ch]:
+                                print(f"🔧 AUTO-ENABLE: CH{ch} detected real oscilloscope data (std={data_std:.3f}, range={data_range:.3f})")
+                                self.channel_enabled[ch] = True
+                                self.channel_data_detected[ch] = True
+                                self.channel_curves[ch].show()
+                            elif not has_real_data and self.channel_data_detected[ch]:
+                                # Data stopped being real, disable channel
+                                print(f"🔧 AUTO-DISABLE: CH{ch} no longer has real data")
+                                self.channel_enabled[ch] = False
+                                self.channel_data_detected[ch] = False
+                                self.channel_curves[ch].hide()
+
             for ch in range(4):
                 print(f"🔍 DISPLAY CH{ch}: Display enabled={self.channel_enabled[ch]}")
                 
@@ -1309,6 +1391,9 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             print(f"❌ SIGNAL ERROR: {e}")
             import traceback
             traceback.print_exc()
+        finally:
+            # FLICKERING FIX: Always reset update flag
+            self.update_in_progress = False
     
     def updateWaveformDataDemo(self):
         """FALLBACK: Original demo data logic (preserved for compatibility)"""

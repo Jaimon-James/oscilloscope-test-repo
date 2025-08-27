@@ -6,6 +6,7 @@ Contains the main application window and startup logic.
 import sys
 import os
 import json
+import time
 import numpy as np
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                              QHBoxLayout,QLabel, QComboBox, QPushButton, QSizePolicy, QScrollArea, QTextEdit, QShortcut)
@@ -16,7 +17,6 @@ from PyQt5.QtGui import (QGuiApplication, QKeySequence, QIcon)
 
 
 
-# Import helper for channel UI state management
 
 
 # Import the AbletonKnob from ab_knob.py
@@ -28,8 +28,8 @@ from PyQt5.QtCore import QTimer
 
 # Performance optimization class for throttling updates
 class UpdateThrottler:
-    """Throttles frequent UI updates to improve performance"""
-    def __init__(self, delay_ms=16):  # ~60 FPS
+    """ANTI-FLICKERING: Throttles UI updates at 30 FPS for smooth performance without overload"""
+    def __init__(self, delay_ms=33):  # 30 FPS (33ms) - optimal balance
         self.timer = QTimer()
         self.timer.setSingleShot(True)
         self.delay_ms = delay_ms
@@ -82,14 +82,25 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
     
 
         
-        # Ultra-aggressive performance optimization: Initialize ultra-fast throttlers
+        # ANTI-FLICKERING: Optimized timing system for smooth plotting
+        self.MASTER_UPDATE_INTERVAL = 33  # 30 FPS - optimal for smooth plotting without overload
         self.terminal_throttler = UpdateThrottler(200)  # Update terminal max 5 times/sec
-        self.display_throttler = UpdateThrottler(8)     # Update display at 120 FPS
-        self.ui_throttler = UpdateThrottler(100)        # Update UI elements max 10 times/sec
-        
+        self.display_throttler = UpdateThrottler(self.MASTER_UPDATE_INTERVAL)  # 30 FPS display
+        self.ui_throttler = UpdateThrottler(100)  # 10 FPS UI updates (sufficient for controls)
+
+        # FLICKERING FIX: Centralized update coordination
+        self.update_lock = False  # Prevent overlapping updates
+        self.pending_backend_data = None  # Buffer for backend data
+        self.last_successful_update = 0  # Track update timing
+
         # Performance state tracking
         self.last_update_time = 0
         self.update_batch = {}  # Batch multiple changes
+
+        # ANTI-FLICKERING: 30 FPS Master synchronization timer for smooth plotting
+        self.master_sync_timer = QTimer()
+        self.master_sync_timer.timeout.connect(self.synchronizedUpdate)
+        self.master_sync_timer.start(self.MASTER_UPDATE_INTERVAL)  # 30 FPS master clock
         
         # Application state
         self.is_running = True  # Track run/stop state - start in running state since data acquisition starts automatically
@@ -355,8 +366,47 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
                 "File Loading Error", 
                 f"Error during file loading:\n{str(e)}\n\nPlease check the file and try again."
             )
-    
 
+    def synchronizedUpdate(self):
+        """ANTI-FLICKERING: 30 FPS Master synchronized update for smooth plotting"""
+        try:
+            # Prevent overlapping updates
+            if self.update_lock:
+                return
+
+            self.update_lock = True
+            current_time = time.time()
+
+            # Process pending backend data efficiently
+            if self.pending_backend_data is not None:
+                self.processPendingBackendData()
+                self.pending_backend_data = None
+
+            # ANTI-FLICKERING: 30 FPS update timing (33ms intervals) - optimal for smooth plotting
+            time_since_last = current_time - self.last_successful_update
+            if time_since_last >= 0.030:  # 30 FPS = 33ms - prevents overload
+                if hasattr(self, 'scope_display') and self.scope_display:
+                    # Coordinate display updates to prevent conflicts
+                    if hasattr(self.scope_display, 'coordinatedUpdate'):
+                        self.scope_display.coordinatedUpdate()
+
+                self.last_successful_update = current_time
+
+        except Exception as e:
+            print(f"❌ SYNC ERROR: {e}")
+        finally:
+            self.update_lock = False
+
+    def processPendingBackendData(self):
+        """Process buffered backend data to prevent race conditions"""
+        try:
+            if self.pending_backend_data and hasattr(self, 'scope_display'):
+                # Use throttled display update to prevent flickering
+                self.display_throttler.throttle_call(
+                    lambda: self.scope_display.onBackendDataUpdated(self.pending_backend_data)
+                )
+        except Exception as e:
+            print(f"❌ PENDING DATA ERROR: {e}")
 
     def setupResponsiveWindow(self):
         """Setup responsive window sizing based on screen resolution and DPI"""
@@ -2554,6 +2604,10 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         """Handle channel toggle button changes and synchronize with corner controls"""
         print(f"🔘 CHANNEL BUTTON: CH{channel_idx+1} toggle button changed to {'ON' if checked else 'OFF'}")
 
+        # CRITICAL: Control backend processing based on button state
+        if self.backend_manager and hasattr(self.backend_manager, 'set_channel_enabled_by_button'):
+            self.backend_manager.set_channel_enabled_by_button(channel_idx, checked)
+
         # Update display channel enabled state
         self.scope_display.setChannelEnabled(channel_idx, checked)
 
@@ -2570,6 +2624,10 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
     def onCornerControlChanged(self, channel_idx, enabled):
         """Handle corner control changes and synchronize with main channel toggle buttons"""
         print(f"🔘 CORNER CONTROL: CH{channel_idx+1} corner control changed to {'ON' if enabled else 'OFF'}")
+
+        # CRITICAL: Control backend processing based on corner control state
+        if self.backend_manager and hasattr(self.backend_manager, 'set_channel_enabled_by_button'):
+            self.backend_manager.set_channel_enabled_by_button(channel_idx, enabled)
 
         # Synchronize with main channel toggle buttons
         if hasattr(self, 'channel_toggle_buttons') and channel_idx < len(self.channel_toggle_buttons):
@@ -2892,8 +2950,9 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             self.data_update_timer = QTimer()
             print("Created data_update_timer")
         if not self.data_update_timer.isActive():
-            self.data_update_timer.start(50)  # Update every 50ms (20 FPS)
-            print("Started backend data updates")
+            # ANTI-FLICKERING: 30 FPS synchronized with master timer
+            self.data_update_timer.start(self.MASTER_UPDATE_INTERVAL)  # 30 FPS to match master
+            print(f"Started synchronized backend data updates at 30 FPS ({self.MASTER_UPDATE_INTERVAL}ms)")
     
     def stopBackendDataUpdates(self):
         """Stop timer for backend data updates"""
@@ -3112,11 +3171,11 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
                     QTimer.singleShot(500, self.updateDisplayWithBackendData)
                 else:
                     print("No channels assigned - no waveforms will be displayed")
-                    # Start demo timer only if no channels assigned
+                    # ANTI-FLICKERING: Start 30 FPS demo timer only if no channels assigned
                     if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'timer'):
                         if not self.scope_display.timer.isActive():
-                            self.scope_display.timer.start(50)
-                            print("▶️ Started demo animation timer (no assignments)")
+                            self.scope_display.timer.start(33)  # 30 FPS
+                            print("▶️ Started 30 FPS demo animation timer (no assignments)")
                 
                 return True
             else:
@@ -3515,16 +3574,19 @@ Uptime: {stats.get('uptime', 0):.1f}s"""
         return system_text
     
     def calculateCurrentMeasurements(self):
-        """Calculate measurements from current waveform data"""
+        """Calculate measurements from current waveform data with dynamic sampling rate detection"""
         if not hasattr(self.scope_display, 'waveform_data') or not self.scope_display.waveform_data:
             return self.current_measurements
-        
+
         # Extract Y values from waveform data
         y_values = [y for _, y in self.scope_display.waveform_data]
-        
+
         if len(y_values) == 0:
             return self.current_measurements
-        
+
+        # FREQUENCY FIX: Get actual sampling rate from active channel
+        actual_sampling_rate = self.getActiveSamplingRate()
+
         # Calculate basic measurements
         if hasattr(self, "data") and len(self.data) > 4:
             y_values = np.array(self.data)
@@ -3533,7 +3595,7 @@ Uptime: {stats.get('uptime', 0):.1f}s"""
             vpp = vmax - vmin
             vavg = float(np.mean(y_values))
             vrms = float(np.sqrt(np.mean(y_values**2)))
-            
+
             self.current_measurements.update({
                 'vmax': vmax,
                 'vmin': vmin,
@@ -3549,23 +3611,38 @@ Uptime: {stats.get('uptime', 0):.1f}s"""
                 'vpp': 0.0,
                 'vrms': 0.0,
                 'vavg': 0.0
-            })  
+            })
 
-        # Calculate frequency using FFT
+        # FREQUENCY FIX: Calculate frequency using actual sampling rate
         try:
-            fft_data = np.fft.fft(y_values)
-            freqs = np.fft.fftfreq(len(y_values), d=1.0/1000)  # 1kHz sampling rate
-            positive_freqs = freqs[freqs > 0]
-            positive_magnitudes = np.abs(fft_data[freqs > 0])
-            
-            if len(positive_magnitudes) > 0:
-                peak_idx = np.argmax(positive_magnitudes)
-                frequency = positive_freqs[peak_idx] if peak_idx < len(positive_freqs) else 0.0
+            if actual_sampling_rate > 0 and len(y_values) > 1:
+                # Use actual sampling rate for accurate frequency calculation
+                sample_interval = 1.0 / actual_sampling_rate
+                fft_data = np.fft.fft(y_values)
+                freqs = np.fft.fftfreq(len(y_values), d=sample_interval)
+                positive_freqs = freqs[freqs > 0]
+                positive_magnitudes = np.abs(fft_data[freqs > 0])
+
+                if len(positive_magnitudes) > 0:
+                    # Find the peak frequency (fundamental)
+                    peak_idx = np.argmax(positive_magnitudes)
+                    frequency = positive_freqs[peak_idx] if peak_idx < len(positive_freqs) else 0.0
+
+                    # Validate frequency is within Nyquist limit
+                    nyquist_freq = actual_sampling_rate / 2
+                    if frequency > nyquist_freq:
+                        frequency = 0.0  # Invalid frequency due to aliasing
+
+                    print(f"📊 FREQ: Calculated {frequency:.1f}Hz using {actual_sampling_rate}Hz sampling rate")
+                else:
+                    frequency = 0.0
             else:
                 frequency = 0.0
-        except Exception:
+                print("⚠️ FREQ: No valid sampling rate or insufficient data")
+        except Exception as e:
             frequency = 0.0
-        
+            print(f"❌ FREQ: Calculation error: {e}")
+
         return {
             'frequency': frequency,
             'vmax': vmax,
@@ -3574,6 +3651,55 @@ Uptime: {stats.get('uptime', 0):.1f}s"""
             'vrms': vrms,
             'vavg': vavg
         }
+
+    def getActiveSamplingRate(self):
+        """Get the sampling rate of the currently active channel for accurate frequency calculation"""
+        try:
+            # Check if backend manager exists and has configuration
+            if not hasattr(self, 'backend_manager') or not self.backend_manager:
+                print("⚠️ SAMPLING RATE: No backend manager available, using default 8kHz")
+                return 8000  # Default fallback
+
+            # Get the first enabled channel's sampling rate
+            for channel_idx in range(4):  # CH1-CH4
+                if hasattr(self.backend_manager, 'channel_configs') and channel_idx < len(self.backend_manager.channel_configs):
+                    channel_config = self.backend_manager.channel_configs[channel_idx]
+
+                    # Check if channel is enabled and has sampling rate
+                    if (channel_config.get('enabled', False) and
+                        'sampling_rate' in channel_config):
+                        sampling_rate = channel_config['sampling_rate']
+                        print(f"📊 SAMPLING RATE: Using CH{channel_idx+1} rate: {sampling_rate}Hz")
+                        return sampling_rate
+
+            # If no enabled channels found, try to get from backend data
+            if hasattr(self.backend_manager, 'get_display_data'):
+                display_data = self.backend_manager.get_display_data()
+                for channel_idx in range(4):
+                    if channel_idx in display_data:
+                        channel_data = display_data[channel_idx]
+                        if (channel_data.get('enabled', False) and
+                            'frequency' in channel_data):
+                            # Use the channel's configured sampling rate if available
+                            sampling_rate = channel_data.get('sampling_rate', 8000)
+                            print(f"📊 SAMPLING RATE: From display data CH{channel_idx+1}: {sampling_rate}Hz")
+                            return sampling_rate
+
+            # Final fallback: check configuration file
+            if hasattr(self, 'config') and self.config:
+                for channel_key in ['CH1', 'CH2', 'CH3', 'CH4']:
+                    if (channel_key in self.config and
+                        self.config[channel_key].get('enabled', False)):
+                        sampling_rate = self.config[channel_key].get('sampling_rate', 8000)
+                        print(f"📊 SAMPLING RATE: From config {channel_key}: {sampling_rate}Hz")
+                        return sampling_rate
+
+            print("⚠️ SAMPLING RATE: No active channels found, using default 8kHz")
+            return 8000  # Default fallback
+
+        except Exception as e:
+            print(f"❌ SAMPLING RATE: Error getting sampling rate: {e}")
+            return 8000  # Safe fallback
     
 
     
@@ -3868,7 +3994,7 @@ Uptime: {stats.get('uptime', 0):.1f}s"""
 
                         # Only measure channels that are BOTH backend-enabled AND visible in plot
                         if backend_enabled and is_visible_in_plot and len(voltage_data) > 0:
-                            print(f"🔍 MEASURE: Processing CH{ch_idx} (visible in plot): {len(voltage_data)} voltage points")
+                            print(f"🔍 MEASURE: Processing CH{ch_idx+1} (visible in plot): {len(voltage_data)} voltage points")
 
                             # Convert to numpy array for calculations
                             voltage_array = np.array(voltage_data)
@@ -3876,22 +4002,23 @@ Uptime: {stats.get('uptime', 0):.1f}s"""
 
                             # Calculate measurements using the voltage data
                             measurements = self.calculateMeasurementsFromVoltageData(voltage_array, time_array, ch_key)
-                            all_channel_measurements[f'CH{ch_idx}'] = measurements
+                            # CHANNEL DISPLAY FIX: Store with CH1-CH4 naming for user display
+                            all_channel_measurements[f'CH{ch_idx+1}'] = measurements
 
-                            print(f"✅ MEASURE: Measurements calculated for CH{ch_idx} (plotted channel):")
+                            print(f"✅ MEASURE: Measurements calculated for CH{ch_idx+1} (plotted channel):")
                             print(f"   Vmax: {measurements['vmax']:.3f}V, Vmin: {measurements['vmin']:.3f}V")
                             print(f"   Vpp: {measurements['vpp']:.3f}V, Vrms: {measurements['vrms']:.3f}V")
                             print(f"   Frequency: {measurements['frequency']:.1f}Hz")
                         else:
                             # Provide detailed feedback about why channel was skipped
                             if not backend_enabled:
-                                print(f"⚠️ MEASURE: CH{ch_idx} skipped - no data source assigned")
+                                print(f"⚠️ MEASURE: CH{ch_idx+1} skipped - no data source assigned")
                             elif not is_visible_in_plot:
-                                print(f"⚠️ MEASURE: CH{ch_idx} skipped - not visible in plot (use channel toggle button)")
+                                print(f"⚠️ MEASURE: CH{ch_idx+1} skipped - not visible in plot (use channel toggle button)")
                             elif len(voltage_data) == 0:
-                                print(f"⚠️ MEASURE: CH{ch_idx} skipped - no voltage data available")
+                                print(f"⚠️ MEASURE: CH{ch_idx+1} skipped - no voltage data available")
                             else:
-                                print(f"⚠️ MEASURE: CH{ch_idx} skipped - unknown reason")
+                                print(f"⚠️ MEASURE: CH{ch_idx+1} skipped - unknown reason")
                     
                 except Exception as e:
                     print(f"❌ Error accessing display data: {e}")
@@ -4092,7 +4219,7 @@ the measure button.
             # Create multi-channel measurements text
             measurements_text = "MEASUREMENTS\n────────────────\n"
             
-            # Add measurements for each channel
+            # Add measurements for each channel (already using CH1-CH4 naming)
             for channel_name, measurements in all_channel_measurements.items():
                 measurements_text += f"{channel_name}:\n"
                 measurements_text += f"  Vmax: {measurements['vmax']:.3f}V\n"
@@ -4365,8 +4492,12 @@ RUN:      {run_state}"""
             traceback.print_exc()
 
     def onBackendDataUpdated(self, display_data):
-        """Handle backend data updates and trigger math calculations if needed"""
+        """FLICKERING FIX: Buffer backend data updates to prevent race conditions"""
         try:
+            # Buffer the data instead of processing immediately
+            self.pending_backend_data = display_data
+
+            # Original math calculation logic (preserved)
             if self.math_enabled:
                 # Check if we have channel data that could be used for math
                 channels_data = display_data.get('channels', {})

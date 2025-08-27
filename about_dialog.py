@@ -205,7 +205,7 @@ class AboutDialog(QDialog):
         
         about_content = """
 <h2 style="color: #2E86AB;"> Keltron Virtual Oscilloscope</h2>
-<p><strong>Version:</strong> 1.0</p>
+<p><strong>Version:</strong> 3.0</p>
 <p><strong>Developer:</strong> Keltron Development Team</p>
 <p><strong>Description:</strong> Professional digital oscilloscope software with advanced measurement capabilities.</p>
 

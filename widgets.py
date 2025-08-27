@@ -721,85 +721,23 @@ class ResponsiveStyledButton(QPushButton):
                 }
             """
         elif self.button_type == "measure":
-            return base_style + """
-                QPushButton {
-                    background: #4169E1;
-                    color: white;
-                    border: 2px solid #000000;
-                }
-                QPushButton:hover {
-                    background: #5A7FE6;
-                    border: 2px solid #000000;
-                }
-                QPushButton:pressed {
-                    background: #2E4BC7;
-                    border: 2px solid #000000;
-                }
-            """
+            # Use default dropdown color (same as base_style #8C8C8C)
+            return base_style
         elif self.button_type == "auto":
-            return base_style + """
-                QPushButton {
-                    background: #FFD700;
-                    color: #2A2A2A;
-                    border: 2px solid #000000;
-                }
-                QPushButton:hover {
-                    background: #FFDC33;
-                    border: 2px solid #000000;
-                }
-                QPushButton:pressed {
-                    background: #E6C200;
-                    border: 2px solid #000000;
-                }
-            """
+            # Use default dropdown color (same as base_style #8C8C8C)
+            return base_style
         elif self.button_type == "undo":
-            return base_style + """
-                QPushButton {
-                    background: #FF8C00;
-                    color: white;
-                    border: 2px solid #000000;
-                }
-                QPushButton:hover {
-                    background: #FFA533;
-                    border: 2px solid #000000;
-                }
-                QPushButton:pressed {
-                    background: #E67300;
-                    border: 2px solid #000000;
-                }
-            """
+            # Use default dropdown color (same as base_style #8C8C8C)
+            return base_style 
         elif self.button_type == "config":
-            return base_style + """
-                QPushButton {
-                    background: #8A2BE2;
-                    color: white;
-                    border: 2px solid #000000;
-                }
-                QPushButton:hover {
-                    background: #9A4FE8;
-                    border: 2px solid #000000;
-                }
-                QPushButton:pressed {
-                    background: #7B1FD3;
-                    border: 2px solid #000000;
-                }
-            """
+            # Use default dropdown color (same as base_style #8C8C8C)
+            return base_style
         elif self.button_type == "clear":
-            return base_style + """
-                QPushButton {
-                    background: #DC143C;
-                    color: white;
-                    border: 2px solid #000000;
-                }
-                QPushButton:hover {
-                    background: #E23A5C;
-                    border: 2px solid #000000;
-                }
-                QPushButton:pressed {
-                    background: #C30E2E;
-                    border: 2px solid #000000;
-                }
-            """
+            # Use default dropdown color (same as base_style #8C8C8C)
+            return base_style
+        elif self.button_type == "default":
+            # Use default dropdown color (same as base_style #8C8C8C)
+            return base_style
         elif self.button_type == "math":
             return base_style + f"""
                 QPushButton {{
