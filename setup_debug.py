@@ -1,8 +1,10 @@
+#portion have no use
 from cx_Freeze import setup, Executable
 import sys
 import os
 
 # DEBUG VERSION - includes console and verbose options
+#portion have no use
 include_files = [
     "connect_config.json",
     "oscilloscope_config.json",
@@ -38,8 +40,9 @@ base = None  # This will show console window
 
 setup(
     name="KVOA_Debug",
-    version="3.0_debug", 
+    version="3.0_debug",
     description="KVOA Debug Version",
     options={"build_exe": build_exe_options},
     executables=[Executable("main.py", base=base, target_name="KVOA_debug.exe")]
 )
+#portion have no use

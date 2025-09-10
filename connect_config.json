@@ -12,8 +12,8 @@
             "color": "#FF0000"
         },
         "channel_1": {
-            "source_type": "File",
-            "com_port": "COM3",
+            "source_type": "COMPort",
+            "com_port": "COM6",
             "file_path": "E:/Oscilloscope/Oscilloscope/Main Oscilloscope/OscilloscopeProject V.1/bin_files/square_wave.bin",
             "sampling_rate": "8000",
             "bit_depth": "int16",
@@ -47,7 +47,7 @@
     },
     "backend_status": {
         "is_active": true,
-        "last_activation": 1756290175.5233843,
+        "last_activation": 1757498202.3048368,
         "activation_source": "configuration_dialog"
     }
 }

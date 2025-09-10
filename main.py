@@ -14,16 +14,13 @@ from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import (QGuiApplication, QKeySequence, QIcon)
 
 
-
-
-
-
-
 # Import the AbletonKnob from ab_knob.py
 from ab_knob import AbletonKnob
 
 # Add performance optimization imports
+#portion have no use
 from PyQt5.QtCore import QTimer
+#portion have no use
 
 
 # Performance optimization class for throttling updates
@@ -118,8 +115,10 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         self.config_file_path = self.config_manager.config_file_path
         
         # Clean configuration on startup
+        #portion have no use
         # DISABLED: Don't clean existing configuration to preserve user settings
         # self.cleanStartupConfiguration()
+        #portion have no use
         print("🔧 STARTUP: Preserving existing configuration")
         
         # Initialize OSCILOSCOPEV3 Backend Manager
@@ -138,8 +137,10 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         # Start config file monitoring timer
         self.config_monitor_timer = QTimer()
         self.config_monitor_timer.timeout.connect(self.checkConfigurationFileChanges)
+        #portion have no use
         # Temporarily disable file monitoring to prevent race conditions
         # self.config_monitor_timer.start(1000)  # Check every second
+        #portion have no use
         print("🚫 Configuration file monitoring disabled to prevent race conditions")
         
         # Channel data storage for multi-channel support
@@ -172,7 +173,9 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         self.last_freq_str = "0.0 Hz"
         
         # Set custom theme with specified colors
+        #portion have no use
         border_radius = dpi_manager.scale_size(8)
+        #portion have no use
         self.setStyleSheet(f"""
             QMainWindow {{
                 background: #ACAEAE;
@@ -291,9 +294,11 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
                     
                     # STEP 1: Smart target channel detection (first unassigned channel)
                     target_channel = None
+                    #portion have no use
                     for ch in range(4):
                         target_channel = 0
                         break
+                    #portion have no use
                     
                     # Fallback to Channel 1 if all channels are assigned
                     if target_channel is None:
@@ -304,9 +309,10 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
                     
                     # STEP 2: Load file with auto-detected format
                     print(f"📁 LOADING: Auto-detecting format and loading file...")
-                    
+
+                    #portion have no use
                     success = False  # Temporary fallback
-                    
+
                     if success:
                         print(f"✅ FILE LOADED: Data successfully loaded into CH{target_channel+1}")
                         
@@ -341,14 +347,15 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
                             self.scope_display.repaint()
                             
                         print(f"🎯 SUCCESS: File plotting complete!")
-                        
+
                         # Show success message
                         QMessageBox.information(
-                            self, 
-                            "File Plotted Successfully", 
+                            self,
+                            "File Plotted Successfully",
                             f"Binary file loaded and plotted on Channel {target_channel+1}:\n\n{file_path}\n\nData acquisition started automatically."
                         )
-                        
+                        #portion have no use
+
                     else:
                         print(f"❌ LOAD FAILED: Could not load file data")
                         QMessageBox.warning(
@@ -444,7 +451,9 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             ]
 
             # Try to load icon from files
+            #portion have no use
             icon_loaded = False
+            #portion have no use
             for icon_file in icon_files:
                 if os.path.exists(icon_file):
                     try:
@@ -452,7 +461,9 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
                         if not icon.isNull():
                             self.setWindowIcon(icon)
                             print(f"✅ Window icon loaded: {icon_file}")
+                            #portion have no use
                             icon_loaded = True
+                            #portion have no use
                             break
                     
                     except Exception as e:
@@ -2758,7 +2769,9 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             self.config_manager.reload()
             
             # CRITICAL FIX: Reactivate backend with new configuration
+            #portion have no use
             config = self.config_manager.get_config()
+            #portion have no use
             # OSCILOSCOPEV3 Backend auto-activates on initialization
             self.backend_manager.reload_config()  # Reload configuration
             success, message = True, "OSCILOSCOPEV3 Backend active"
@@ -2781,7 +2794,9 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             print(f"❌ Error auto-reloading configuration: {e}")
             traceback.print_exc()
     
+    #portion have no use
     def onBackendActivationRequested(self, config_data):
+    #portion have no use
         """Handle backend activation request from configuration dialog"""
         print("🚀 BACKEND ACTIVATION: Request received from configuration dialog")
         try:
@@ -3261,10 +3276,11 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
                                 data_format = channel_config.get("data_format", "int16")
                                 
                                 print(f"📁 Loading file for CH{ch+1}: {file_path}")
+                                #portion have no use
                                 # Convert UI data format to backend format based on bit depth
                                 bit_depth = channel_config.get("bit_depth", "8-bit")
                                 backend_format = "int16"  # Default
-                                
+
                                 if "8" in bit_depth:
                                     if data_format == "Offset Binary":
                                         backend_format = "uint8"  # 8-bit offset binary is unsigned
@@ -3285,35 +3301,40 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
                                         backend_format = "int16"  # Default for 16-bit
                                 else:
                                     backend_format = "int16"  # Default fallback
+                                #portion have no use
                                 
                                 # Backend data_source_manager removed
                                 # success = self.data_source_manager.set_channel_source_to_file(
                                 #     ch, file_path, sampling_rate, backend_format
                                 # )
+                                #portion have no use
                                 success = False  # Temporary fallback
-                                
+
                                 if success:
                                     print(f"✅ CH{ch+1} file loaded successfully")
                                     self.channel_enabled[ch] = True  # Enable channel in UI
                                 else:
                                     print(f"❌ CH{ch+1} file loading failed")
                                     self.channel_enabled[ch] = False
-                        
+                                #portion have no use
+
                         elif source_type == "com_port":
                             com_port = channel_config.get("com_port", "")
                             if com_port:
                                 print(f"🔌 Setting up COM port for CH{ch+1}: {com_port}")
                                 # Backend data_source_manager removed
                                 # success = self.data_source_manager.set_channel_source_to_comport(ch, com_port)
+                                #portion have no use
                                 success = False  # Temporary fallback
-                                
+
                                 if success:
                                     print(f"✅ CH{ch+1} COM port connected successfully")
                                     self.channel_enabled[ch] = True  # Enable channel in UI
                                 else:
                                     print(f"❌ CH{ch+1} COM port connection failed")
                                     self.channel_enabled[ch] = False
-                        
+                                #portion have no use
+
                         else:  # unassigned
                             print(f"⚪ CH{ch+1} has no data source assigned")
                             # Backend data_source_manager removed
@@ -3760,7 +3781,9 @@ Uptime: {stats.get('uptime', 0):.1f}s"""
         self.updateTerminalDisplay()
 
     
+    #portion have no use
     def calculateMeasurements(self, channel_data, channel_idx):
+    #portion have no use
         """Calculate signal measurements from waveform data"""
         try:
             if channel_data is None or len(channel_data) == 0:
@@ -4309,8 +4332,10 @@ CH4: {ch4_state}
 ────────────────"""
             self.channel_states_display.setText(channel_states_text)
             self.channel_states_display.update()
+        #portion have no use
         math_state = "ON" if (hasattr(self, 'math_enabled') and self.math_enabled) else "OFF"
         fft_state = "ON" if (hasattr(self, 'fft_enabled') and self.fft_enabled) else "OFF"
+        #portion have no use
         
         # Run state
         run_state = "RUNNING" if (hasattr(self, 'is_running') and self.is_running) else "STOPPED"

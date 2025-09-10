@@ -1,8 +1,10 @@
+#portion have no use
 #!/usr/bin/env python3
 """
 Build script for the Keltron Virtual Oscilloscope Application (KVOA)
 Automates the build process with proper dependency checking and optimization
 """
+#portion have no use
 
 import os
 import sys
@@ -287,3 +289,4 @@ def main():
 if __name__ == "__main__":
     exit_code = main()
     sys.exit(exit_code)
+#portion have no use

@@ -1,7 +1,9 @@
+#portion have no use
 #!/usr/bin/env python3
 """
 Diagnostic script to identify exe build issues
 """
+#portion have no use
 
 import os
 import sys
@@ -327,3 +329,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+#portion have no use

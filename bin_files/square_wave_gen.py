@@ -1,3 +1,4 @@
+#portion have no use
 import numpy as np
 from scipy import signal
 
@@ -21,3 +22,4 @@ with open("square_wave.bin", "wb") as f:
     f.write(square_wave_int16.tobytes())
 
 print("Done: 'square_wave.bin' written.")
+#portion have no use

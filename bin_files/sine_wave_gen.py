@@ -1,6 +1,8 @@
+#portion have no use
 import numpy as np
 
 # === Sine wave parameters ===
+#portion have no use
 sampling_rate = 48000  # Hz
 frequency = 1000       # Hz
 duration = 1.0         # seconds
@@ -20,3 +22,4 @@ with open("sine_wave.bin", "wb") as f:
     f.write(sine_wave_int16.tobytes())
 
 print("Done: 'sine_wave.bin' written.")
+#portion have no use

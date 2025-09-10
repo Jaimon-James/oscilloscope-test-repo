@@ -1,8 +1,10 @@
+#portion have no use
 #!/usr/bin/env python3
 """
 Diagnostic and Fix Script for Oscilloscope Plotting Issues
 This script identifies and fixes common issues preventing data visualization.
 """
+#portion have no use
 
 import os
 import json
@@ -227,3 +229,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+#portion have no use
