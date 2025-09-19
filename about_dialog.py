@@ -59,7 +59,7 @@ class AboutDialog(QDialog):
         layout.addLayout(title_layout)
         
         # Version and description
-        version_label = QLabel("Version 2.0 - Professional Digital Oscilloscope Software")
+        version_label = QLabel("Version 3.1")
         version_label.setAlignment(Qt.AlignCenter)
         version_label.setStyleSheet("""
             QLabel {

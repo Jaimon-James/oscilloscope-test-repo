@@ -252,8 +252,7 @@ class OSCILOSCOPEV3_Backend(QObject):
         
         # Channel data and state
         self.plot_data = [np.zeros(self.data_size // 2) for _ in range(self.num_channels)]
-        # Start with all channels disabled - processing controlled by channel buttons
-        self.channel_enabled = [False, False, False, False]
+        self.channel_enabled = [True, True, True, True]
         self.channel_running = [True] * self.num_channels
         self.channel_last_data = [None] * self.num_channels
         self.channel_frequencies = [0.0] * self.num_channels
@@ -296,8 +295,7 @@ class OSCILOSCOPEV3_Backend(QObject):
         # ANTI-FLICKERING: Simple, efficient timer system
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update_data)  # Direct call - no double wrapping
-        # DON'T START TIMER AUTOMATICALLY - only start when first channel button is clicked
-        # self.timer.start(self.timer_interval)  # DISABLED: Timer starts on-demand
+        self.timer.start(self.timer_interval)  # 33ms = 30 FPS
         
         # Port monitoring timer
         self.port_refresh_timer = QTimer(self)
@@ -323,56 +321,21 @@ class OSCILOSCOPEV3_Backend(QObject):
     def auto_detect_oscilloscope_port(self, baudrate=115200, timeout=1):
         """
         Scan all COM ports and return the one that appears to be the oscilloscope.
-        Enhanced to prioritize USB Serial ports and handle device independence.
-        Uses cached result to avoid multiple detections.
+        You can enhance this by sending a specific command and checking the response.
         """
-        # Use cached result if available
-        if hasattr(self, '_cached_detected_port') and self._cached_detected_port:
-            print(f"🔄 Using cached auto-detected port: {self._cached_detected_port}")
-            return self._cached_detected_port
-
         ports = serial.tools.list_ports.comports()
-
-        # First, try to find USB Serial ports (most likely to be oscilloscope)
-        usb_serial_ports = []
-        other_ports = []
-
         for port in ports:
-            if 'USB Serial' in port.description or 'USB' in port.description:
-                usb_serial_ports.append(port)
-            else:
-                other_ports.append(port)
-
-        # Try USB Serial ports first, then other ports
-        all_ports_prioritized = usb_serial_ports + other_ports
-
-        for port in all_ports_prioritized:
-            # Skip if port is already in use by this backend
-            if port.device in self.serial_ports and self.serial_ports[port.device].is_open:
-                print(f"✅ Port {port.device} already in use by backend, using it")
-                self._cached_detected_port = port.device
-                return port.device
-
             try:
-                print(f"🔍 Testing COM port: {port.device} - {port.description}")
-                # Quick test - just try to open and close immediately
-                test_port = serial.Serial(port.device, baudrate=baudrate, timeout=timeout)
-                if test_port.is_open:
-                    test_port.close()  # Close immediately after test
-                    print(f"✅ Successfully tested: {port.device}")
-                    self._cached_detected_port = port.device
+                with serial.Serial(port.device, baudrate=baudrate, timeout=timeout) as ser:
+                    # Optionally, send a command and check for a response
+                    # ser.write(b'*IDN?\n')
+                    # response = ser.readline()
+                    # if b'OSCILLOSCOPE' in response:
+                    #     return port.device
+                    # Or just check if the port opens and data is coming in
                     return port.device
-            except (OSError, serial.SerialException) as e:
-                print(f"❌ Failed to test {port.device}: {e}")
+            except (OSError, serial.SerialException):
                 continue
-
-        # If no ports work, return the first available port as last resort
-        if ports:
-            fallback_port = ports[0].device
-            print(f"🔄 No ports responded, using fallback: {fallback_port}")
-            self._cached_detected_port = fallback_port
-            return fallback_port
-
         return None
 
     def load_config(self):
@@ -385,38 +348,18 @@ class OSCILOSCOPEV3_Backend(QObject):
                 with open(new_config_file, 'r') as f:
                     config = json.load(f)
                 print(f"Configuration loaded from {new_config_file}")
-                # Auto-detect COM port if not set, not available, or set to AUTO_DETECT
-                # Do this once for all channels to avoid multiple detections
-                detected_port = None
-                available_ports = [p.device for p in serial.tools.list_ports.comports()]
-
+                # Auto-detect COM port if not set or not available
                 for ch_key, ch_cfg in config.get('channels', {}).items():
                     if ch_cfg.get('source_type') == 'COMPort':
                         com_port = ch_cfg.get('com_port', '')
-
-                        # Auto-detect if port is not set, not available, or explicitly set to AUTO_DETECT
-                        needs_auto_detect = (
-                            not com_port or
-                            com_port == "AUTO_DETECT" or
-                            com_port not in available_ports
-                        )
-
-                        if needs_auto_detect:
-                            # Only auto-detect once for all channels
-                            if detected_port is None:
-                                detected_port = self.auto_detect_oscilloscope_port()
-                                if detected_port:
-                                    print(f"🔎 Auto-detected oscilloscope COM port: {detected_port}")
-                                else:
-                                    print("❌ Could not auto-detect oscilloscope COM port.")
-                                    # Try to use the first available port as fallback
-                                    if available_ports:
-                                        detected_port = available_ports[0]
-                                        print(f"🔄 Using fallback COM port: {detected_port}")
-
-                            # Apply the detected port to this channel
+                        available_ports = [p.device for p in serial.tools.list_ports.comports()]
+                        if not com_port or com_port not in available_ports:
+                            detected_port = self.auto_detect_oscilloscope_port()
                             if detected_port:
+                                print(f"🔎 Auto-detected oscilloscope COM port: {detected_port}")
                                 ch_cfg['com_port'] = detected_port
+                            else:
+                                print("❌ Could not auto-detect oscilloscope COM port.")
                 self.apply_new_config_format(config)
                 return config
             elif os.path.exists(old_config_file):
@@ -467,8 +410,8 @@ class OSCILOSCOPEV3_Backend(QObject):
                         "enabled": channel_config.get("enabled", False)
                     })
                     
-                    # DON'T auto-enable channels from config - controlled by channel buttons only
-                    # self.channel_enabled[ch] = self.channel_configs[ch]["enabled"]  # DISABLED
+                    # Update main channel enabled state
+                    self.channel_enabled[ch] = self.channel_configs[ch]["enabled"]
                     
                     print(f"CH{ch+1}: {self.channel_configs[ch]['source_type']} - "
                           f"{'Enabled' if self.channel_configs[ch]['enabled'] else 'Disabled'}")
@@ -516,47 +459,6 @@ class OSCILOSCOPEV3_Backend(QObject):
         self.configured_port = "COM PORT NOT SELECTED"
         self.serial_port = None
         print("Default configuration applied")
-
-    def set_channel_enabled_by_button(self, channel_idx, enabled):
-        """Enable/disable channel processing based on channel button state.
-
-        This method controls both channel processing and timer management:
-        - Starts timer when first channel is enabled
-        - Stops timer when all channels are disabled
-
-        Args:
-            channel_idx (int): Channel index (0-3)
-            enabled (bool): True to enable channel, False to disable
-        """
-        if 0 <= channel_idx < len(self.channel_enabled):
-            old_state = self.channel_enabled[channel_idx]
-            self.channel_enabled[channel_idx] = enabled
-
-            # Count how many channels are now enabled
-            enabled_count = sum(self.channel_enabled)
-
-            print(f"🔘 BACKEND: CH{channel_idx+1} button {'ENABLED' if enabled else 'DISABLED'}")
-            print(f"🔘 BACKEND: Total enabled channels: {enabled_count}")
-
-            # Timer management based on enabled channels
-            if enabled and not old_state:
-                # Channel was just enabled
-                if enabled_count == 1:
-                    # This is the first channel enabled - start timer
-                    if not self.timer.isActive():
-                        self.timer.start(self.timer_interval)
-                        print(f"⏰ BACKEND: Timer STARTED (first channel enabled)")
-
-            elif not enabled and old_state:
-                # Channel was just disabled
-                if enabled_count == 0:
-                    # No channels enabled - stop timer
-                    if self.timer.isActive():
-                        self.timer.stop()
-                        print(f"⏰ BACKEND: Timer STOPPED (all channels disabled)")
-
-        else:
-            print(f"❌ BACKEND: Invalid channel index {channel_idx}")
         
     def map_data_format(self, format_str):
         """Map new format strings to OSCILOSCOPEV3 format strings."""
@@ -601,17 +503,6 @@ class OSCILOSCOPEV3_Backend(QObject):
                     # Initialize file data reader
                     file_path = config["file_path"]
                     print(f"📁 CH{ch}: Initializing file reader for {file_path}")
-
-                    # Check if path is relative and make it absolute
-                    if file_path and not os.path.isabs(file_path):
-                        # Try relative to current working directory
-                        abs_path = os.path.abspath(file_path)
-                        if os.path.exists(abs_path):
-                            file_path = abs_path
-                            print(f"🔧 CH{ch}: Using absolute path: {file_path}")
-                        else:
-                            print(f"⚠️ CH{ch}: Relative path not found, trying as-is: {file_path}")
-
                     if file_path and os.path.exists(file_path):
                         self.file_readers[ch] = FileDataReader(
                             file_path=file_path,

@@ -2368,7 +2368,10 @@ class ResponsiveOscilloscopeDisplay(QWidget):
             self.channel_frequencies[channel_idx] = frequency
     
     def setTimeScale(self, time_div):
-        """Set time scale (seconds/div) and update grid calculations"""
+        """Set time scale (seconds/div) and update grid calculations with safety limits"""
+        # Apply safety limits to prevent extreme values that cause crashes
+        time_div = max(0.000001, min(time_div, 1000.0))  # Limit between 1μs and 1000s per division
+        
         self.time_div = time_div * 1000.0  # Convert seconds to milliseconds for internal use
         
         # Recalculate time-related measurements and coordinates
@@ -2377,27 +2380,37 @@ class ResponsiveOscilloscopeDisplay(QWidget):
         # Force grid and axis recalculation
         self.pixels_per_time_div = self.width() // self.horizontal_divisions if self.width() > 0 else 60
         
+        # Invalidate background cache to redraw grid with new axis labels
+        self.invalidateBackgroundCache()
+        
         # Update display immediately
         self.update()
         print(f"🕒 Time scale updated to {time_div:.6f}s/div ({self.time_div:.3f}ms/div)")
     
     def setVoltageScale(self, channel_idx, voltage_div):
-        """Set voltage scale for specific channel (V/div) and update grid calculations"""
+        """Set voltage scale for specific channel (V/div) and update grid calculations with safety limits"""
         if 0 <= channel_idx < len(self.voltage_div):
+            # Apply safety limits to prevent extreme values that cause crashes
+            voltage_div = max(0.000001, min(voltage_div, 1000.0))  # Limit between 1μV and 1000V per division
             self.voltage_div[channel_idx] = voltage_div
             
             # Recalculate voltage-related measurements for this channel
             self.updateCursorMeasurements()
             
-            # Force grid and axis recalculation
-            self.pixels_per_voltage_div = self.height() // self.vertical_divisions if self.height() > 0 else 40
-            
-            # Update display immediately
-            self.update()
-            print(f"⚡ CH{channel_idx + 1} voltage scale updated to {voltage_div:.6f}V/div")
+        # Force grid and axis recalculation
+        self.pixels_per_voltage_div = self.height() // self.vertical_divisions if self.height() > 0 else 40
+        
+        # Invalidate background cache to redraw grid with new axis labels
+        self.invalidateBackgroundCache()
+        
+        # Update display immediately
+        self.update()
+        print(f"⚡ CH{channel_idx + 1} voltage scale updated to {voltage_div:.6f}V/div")
     
     def setAllVoltageScales(self, voltage_div):
-        """Set voltage scale for all channels (V/div) and update grid calculations"""
+        """Set voltage scale for all channels (V/div) and update grid calculations with safety limits"""
+        # Apply safety limits to prevent extreme values that cause crashes
+        voltage_div = max(0.000001, min(voltage_div, 1000.0))  # Limit between 1μV and 1000V per division
         self.voltage_div = [voltage_div] * 4
         
         # Recalculate voltage-related measurements for all channels
@@ -2405,6 +2418,9 @@ class ResponsiveOscilloscopeDisplay(QWidget):
         
         # Force grid and axis recalculation
         self.pixels_per_voltage_div = self.height() // self.vertical_divisions if self.height() > 0 else 40
+        
+        # Invalidate background cache to redraw grid with new axis labels
+        self.invalidateBackgroundCache()
         
         # Update display immediately
         self.update()
@@ -2958,12 +2974,12 @@ class ResponsiveOscilloscopeDisplay(QWidget):
         for y in range(0, self.height() + 1, voltage_div_pixels):
             painter.drawLine(0, y, self.width(), y)
             
-        # Main axes (center crosshairs)
-        painter.setPen(resource_pool.getPen('grid_axes'))
+        # Remove center crosshair lines to prevent crashes when zoomed out
+        # The grid lines provide sufficient reference without universal axes
+        
+        # Calculate center positions for labels (but don't draw center lines)
         center_x = self.width() // 2
         center_y = self.height() // 2
-        painter.drawLine(center_x, 0, center_x, self.height())
-        painter.drawLine(0, center_y, self.width(), center_y)
         
         # Grid scale markings
         painter.setPen(QColor(150, 255, 150, 180))  # Bright green for visibility
@@ -2974,11 +2990,16 @@ class ResponsiveOscilloscopeDisplay(QWidget):
         # Voltage scale markings (left side)
         for i in range(self.vertical_divisions + 1):
             y = i * voltage_div_pixels
-            # Calculate voltage based on center position
-            voltage = (self.vertical_divisions // 2 - i) * self.voltage_div[0]  # Use CH1 voltage scale
+            # Calculate voltage based on center position - use the maximum voltage division for proper scaling
+            max_voltage_div = max(self.voltage_div) if any(self.voltage_div) else 1.0
+            voltage = (self.vertical_divisions // 2 - i) * max_voltage_div
             if i != self.vertical_divisions // 2:  # Skip center (0V) line
-                painter.drawText(dpi_manager.scale_size(5), y + dpi_manager.scale_size(4), 
-                               f"{voltage:+.1f}V")
+                # Format voltage with appropriate precision and units
+                if max_voltage_div >= 1.0:
+                    voltage_text = f"{voltage:+.1f}V"
+                else:
+                    voltage_text = f"{voltage*1000:+.0f}mV"
+                painter.drawText(dpi_manager.scale_size(5), y + dpi_manager.scale_size(4), voltage_text)
         
         # Draw 0V marker at center
         painter.setPen(QColor(255, 255, 100, 200))  # Yellow for zero line
@@ -2991,9 +3012,15 @@ class ResponsiveOscilloscopeDisplay(QWidget):
             # Calculate time based on center position
             time = (i - self.horizontal_divisions // 2) * self.time_div
             if i != self.horizontal_divisions // 2:  # Skip center (0ms) line
+                # Format time with appropriate precision and units
+                if self.time_div >= 1.0:
+                    time_text = f"{time:+.1f}ms"
+                elif self.time_div >= 0.001:
+                    time_text = f"{time*1000:+.0f}μs"
+                else:
+                    time_text = f"{time*1000000:+.0f}ns"
                 painter.drawText(x - dpi_manager.scale_size(15), 
-                               self.height() - dpi_manager.scale_size(5), 
-                               f"{time:+.1f}ms")
+                               self.height() - dpi_manager.scale_size(5), time_text)
         
         # Draw 0ms marker at center
         painter.setPen(QColor(255, 255, 100, 200))  # Yellow for zero line
@@ -3005,18 +3032,26 @@ class ResponsiveOscilloscopeDisplay(QWidget):
         font_small = QFont(FONTS['medium'], dpi_manager.scale_font_size(8))
         painter.setFont(font_small)
         
-        # Time scale info (bottom right)
+        # Time scale info (bottom right) - format with appropriate units
+        if self.time_div >= 1.0:
+            time_scale_text = f"{self.time_div:.1f}ms/div"
+        elif self.time_div >= 0.001:
+            time_scale_text = f"{self.time_div*1000:.0f}μs/div"
+        else:
+            time_scale_text = f"{self.time_div*1000000:.0f}ns/div"
         painter.drawText(self.width() - dpi_manager.scale_size(80), 
-                        self.height() - dpi_manager.scale_size(20), 
-                        f"{self.time_div:.1f}ms/div")
+                        self.height() - dpi_manager.scale_size(20), time_scale_text)
         
-        # Voltage scale info (top left, for each channel)
+        # Voltage scale info (top left, for each channel) - format with appropriate units
         for ch in range(4):
             if self.channel_enabled[ch]:
                 painter.setPen(QColor(*resource_pool.channel_colors[ch].getRgb()[:3], 200))
+                if self.voltage_div[ch] >= 1.0:
+                    voltage_scale_text = f"CH{ch+1}: {self.voltage_div[ch]:.1f}V/div"
+                else:
+                    voltage_scale_text = f"CH{ch+1}: {self.voltage_div[ch]*1000:.0f}mV/div"
                 painter.drawText(dpi_manager.scale_size(5), 
-                               dpi_manager.scale_size(15 + ch * 15), 
-                               f"CH{ch+1}: {self.voltage_div[ch]:.1f}V/div")
+                               dpi_manager.scale_size(15 + ch * 15), voltage_scale_text)
         
     def drawWaveform(self, painter):
         """Draw the waveform with Ableton-style neon LED effects"""

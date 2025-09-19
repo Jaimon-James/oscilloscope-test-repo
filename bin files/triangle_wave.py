@@ -1,4 +1,3 @@
-#portion have no use
 import numpy as np
 from scipy import signal
 
@@ -22,4 +21,3 @@ with open("triangle_wave.bin", "wb") as f:
     f.write(triangle_wave_int16.tobytes())
 
 print("Done: 'triangle_wave.bin' written.")
-#portion have no use

@@ -1,20 +1,20 @@
 {
     "channels": {
         "channel_0": {
-            "source_type": "COMPort",
+            "source_type": "File",
             "com_port": "COM3",
-            "file_path": "bin files/triangle_wave.bin",
-            "sampling_rate": "9000",
-            "bit_depth": "int16",
+            "file_path": "C:/Users/Administrator/Desktop/oscilloscope-jaimon/Oscilloscope/Main Oscilloscope/OscilloscopeProject V.1/bin files/sine_wave.bin",
+            "sampling_rate": "8000",
+            "bit_depth": "int32",
             "data_format": "2's Complement",
-            "endianness": "Big Endian",
+            "endianness": "Little Endian",
             "enabled": true,
             "color": "#FF0000"
         },
         "channel_1": {
-            "source_type": "COMPort",
-            "com_port": "COM6",
-            "file_path": "E:/Oscilloscope/Oscilloscope/Main Oscilloscope/OscilloscopeProject V.1/bin_files/square_wave.bin",
+            "source_type": "File",
+            "com_port": "COM3",
+            "file_path": "C:/my folder/Oscilloscope/Main Oscilloscope/OscilloscopeProject V.1/bin files/sine_wave.bin",
             "sampling_rate": "8000",
             "bit_depth": "int16",
             "data_format": "2's Complement",
@@ -23,9 +23,9 @@
             "color": "#00FF00"
         },
         "channel_2": {
-            "source_type": "COMPort",
+            "source_type": "File",
             "com_port": "COM3",
-            "file_path": "bin files/square_wave.bin",
+            "file_path": "C:/my folder/Oscilloscope/Main Oscilloscope/OscilloscopeProject V.1/bin files/square_wave.bin",
             "sampling_rate": "9000",
             "bit_depth": "int16",
             "data_format": "2's Complement",
@@ -36,7 +36,7 @@
         "channel_3": {
             "source_type": "COMPort",
             "com_port": "COM3",
-            "file_path": "bin files/square_wave.bin",
+            "file_path": "C:/my folder/Oscilloscope/Main Oscilloscope/Oscilloscope Project/square_wave.bin",
             "sampling_rate": "9000",
             "bit_depth": "int16",
             "data_format": "2's Complement",
@@ -47,7 +47,7 @@
     },
     "backend_status": {
         "is_active": true,
-        "last_activation": 1757498202.3048368,
+        "last_activation": 1758259436.2638977,
         "activation_source": "configuration_dialog"
     }
 }

@@ -3,12 +3,12 @@ Menu Bar Information
 The Menu Bar provides quick access to essential oscilloscope functions:
 
 FILE MENU:
-• Load Waveform (Ctrl+O) - Import waveform data from files
-• Configuration (Ctrl+,) - Open device configuration dialog
-• Exit (Ctrl+Q) - Close the application
+• Load Waveform - Import waveform data from files
+• Configuration - Open device configuration dialog
+• Exit - Close the application
 
 EDIT MENU:
-• Undo (Ctrl+Z) - Undo the last action
+• Undo - Undo the last action
 • Reset Settings - Restore all settings to defaults
 
 VIEW MENU:
@@ -17,7 +17,7 @@ VIEW MENU:
 
 TOOLS MENU:
 • Auto Setup - Automatically configure optimal settings
-• Clear Display (Ctrl+L) - Clear all waveform data
+• Clear Display - Clear all waveform data
 
 HELP MENU:
 • About - Display application information and help

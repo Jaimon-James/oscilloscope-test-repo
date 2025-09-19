@@ -639,10 +639,6 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         self.data_dirty_flags = [True] * 4  # Track which channels need updates
         self.data_hashes = [0] * 4  # Track data changes using simple hashes
         self.last_update_time = 0  # Track last update time for throttling
-
-        # DEVICE INDEPENDENCE: Auto-enable channels with real data
-        self.auto_enable_channels = True
-        self.channel_data_detected = [False] * 4  # Track which channels have real data
         
         # Initialize UI
         self.setupUI()
@@ -656,6 +652,15 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         # ANTI-FLICKERING: Simple update state tracking
         self.last_update_time = 0
         self.update_in_progress = False
+        
+        # Axis label update throttling and crash prevention
+        self.last_axis_update_time = 0
+        self.axis_update_throttle_ms = 150  # Increased to 150ms for better stability
+        self.axis_update_in_progress = False  # Prevent overlapping updates
+        self.pending_axis_update = False  # Track if update is needed
+        self.axis_update_timer = QTimer()  # Debounced update timer
+        self.axis_update_timer.setSingleShot(True)
+        self.axis_update_timer.timeout.connect(self.performAxisUpdate)
 
         # OPTIMIZED FFT calculation with caching
         self.fft_enabled = False
@@ -721,19 +726,28 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         view_box.setMouseMode(pg.ViewBox.PanMode)  # Set default to pan mode (drag to move plot)
         # Users can right-click the plot to switch between pan and rectangle zoom modes using the context menu.
         
-        # Configure plot area
+        # Connect view range change signals with crash prevention
+        # Use only sigRangeChanged to avoid multiple simultaneous signals
+        view_box.sigRangeChanged.connect(self.onViewRangeChangedSafe)
+        
+        # Configure plot area with prominent axis labels
         self.plot_widget.setLabel('left', 'Voltage', units='V', 
-                                 **{'font-size': f'{dpi_manager.scale_font_size(10)}pt',
-                                    'font-family': FONTS.get('medium', 'Arial')})
+                                 **{'font-size': f'{dpi_manager.scale_font_size(12)}pt',
+                                    'font-family': FONTS.get('bold', 'Arial'),
+                                    'color': '#FFFFFF'})
         self.plot_widget.setLabel('bottom', 'Time', units='s',
-                                 **{'font-size': f'{dpi_manager.scale_font_size(10)}pt',
-                                    'font-family': FONTS.get('medium', 'Arial')})
+                                 **{'font-size': f'{dpi_manager.scale_font_size(12)}pt',
+                                    'font-family': FONTS.get('bold', 'Arial'),
+                                    'color': '#FFFFFF'})
         
         # Setup grid
         self.setupGrid()
         
         # Setup plot curves for each channel
         self.setupChannelCurves()
+        
+        # Setup channel labels
+        self.setupChannelLabels()
         
         # Setup cursors
         self.setupCursors()
@@ -752,9 +766,17 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         left_axis = self.plot_widget.getAxis('left')
         bottom_axis = self.plot_widget.getAxis('bottom')
         
-        # Style axes for oscilloscope appearance
-        left_axis.setStyle(showValues=True, tickFont=None)
-        bottom_axis.setStyle(showValues=True, tickFont=None)
+        # Style axes for oscilloscope appearance with prominent labels
+        left_axis.setStyle(
+            showValues=True, 
+            tickFont=None,
+            tickTextWidth=60  # More space for voltage values
+        )
+        bottom_axis.setStyle(
+            showValues=True, 
+            tickFont=None,
+            tickTextWidth=80  # More space for time values
+        )
         
         # Set tick spacing to match oscilloscope divisions
         left_axis.setTickSpacing(major=1.0, minor=0.2)  # 1V major, 0.2V minor ticks
@@ -764,13 +786,8 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         grid_pen = pg.mkPen(color=(0, 120, 0), width=1, style=pg.QtCore.Qt.SolidLine)
         self.plot_widget.getPlotItem().getViewBox().setBackgroundColor('#050505')
         
-        # Add center crosshair (like real oscilloscopes)
-        self.center_h_line = pg.InfiniteLine(angle=0, pos=0, 
-                                           pen=pg.mkPen(color=(0, 180, 0), width=1, alpha=0.6))
-        self.center_v_line = pg.InfiniteLine(angle=90, pos=0,
-                                           pen=pg.mkPen(color=(0, 180, 0), width=1, alpha=0.6))
-        self.plot_widget.addItem(self.center_h_line)
-        self.plot_widget.addItem(self.center_v_line)
+        # Remove center crosshair lines to prevent crashes when zoomed out
+        # The grid lines provide sufficient reference without universal axes
         
         # Set initial view range (will be adjusted based on time/voltage divisions)
         self.updateViewRange()
@@ -856,6 +873,103 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             
         self.math_curve.setVisible(self.math_channel_enabled)
     
+    def setupChannelLabels(self):
+        """Setup channel labels to identify different waveforms"""
+        # Create channel labels for each channel
+        self.channel_labels = []
+        
+        for i in range(4):  # CH1-CH4
+            # Create text item for channel label
+            label = pg.TextItem(
+                text=f'CH{i+1}',
+                color=self.channel_colors[i],
+                anchor=(0, 0.5),
+                border=pg.mkPen(color=self.channel_colors[i], width=1),
+                fill=pg.mkBrush(color=(0, 0, 0, 100))  # Semi-transparent black background
+            )
+            
+            # Set initial position (will be updated based on actual view range)
+            label.setPos(0, 0)  # Initial position, will be updated dynamically
+            
+            # Add to plot
+            self.plot_widget.addItem(label)
+            self.channel_labels.append(label)
+            
+            # Initially hide labels (will be shown when channels are enabled)
+            label.setVisible(False)
+        
+        # Create math channel label
+        self.math_label = pg.TextItem(
+            text='MATH',
+            color=self.math_channel_color,
+            anchor=(0, 0.5),
+            border=pg.mkPen(color=self.math_channel_color, width=1),
+            fill=pg.mkBrush(color=(0, 0, 0, 100))
+        )
+        self.math_label.setPos(0, 0)  # Initial position, will be updated dynamically
+        self.plot_widget.addItem(self.math_label)
+        self.math_label.setVisible(False)
+        
+        print("📊 LABELS: Channel labels created for CH1-CH4 and MATH")
+    
+    def updateChannelLabels(self):
+        """Update channel label visibility based on enabled channels"""
+        try:
+            # Check if channel labels exist
+            if not hasattr(self, 'channel_labels') or not self.channel_labels:
+                return
+            
+            for i, label in enumerate(self.channel_labels):
+                if i < len(self.channel_enabled) and label is not None:
+                    # Show label if channel is enabled and has data
+                    channel_has_data = (hasattr(self, 'data_buffers') and 
+                                      self.data_buffers[i] is not None and 
+                                      len(self.data_buffers[i]) > 0)
+                    
+                    try:
+                        label.setVisible(self.channel_enabled[i] and channel_has_data)
+                        
+                        if self.channel_enabled[i] and channel_has_data:
+                            # Update label position to stay in view
+                            view_range = self.plot_widget.getPlotItem().getViewBox().viewRange()
+                            if view_range and len(view_range) == 2:
+                                x_range = view_range[0]
+                                y_range = view_range[1]
+                                
+                                # Position label in top-right of current view
+                                label_x = x_range[1] - (x_range[1] - x_range[0]) * 0.05  # 5% from right edge
+                                label_y = y_range[1] - (y_range[1] - y_range[0]) * (0.1 + i * 0.1)  # Staggered vertically
+                                
+                                label.setPos(label_x, label_y)
+                    except Exception as label_error:
+                        print(f"⚠️ CHANNEL LABEL {i} ERROR: {label_error}")
+            
+            # Update math channel label
+            if hasattr(self, 'math_label') and self.math_label is not None:
+                try:
+                    math_has_data = (hasattr(self, 'math_curve') and 
+                                   self.math_curve.isVisible() and
+                                   len(self.math_curve.getData()[0]) > 0)
+                    
+                    self.math_label.setVisible(self.math_channel_enabled and math_has_data)
+                    
+                    if self.math_channel_enabled and math_has_data:
+                        # Position math label in center-right
+                        view_range = self.plot_widget.getPlotItem().getViewBox().viewRange()
+                        if view_range and len(view_range) == 2:
+                            x_range = view_range[0]
+                            y_range = view_range[1]
+                            
+                            label_x = x_range[1] - (x_range[1] - x_range[0]) * 0.05
+                            label_y = (y_range[0] + y_range[1]) / 2  # Center vertically
+                            
+                            self.math_label.setPos(label_x, label_y)
+                except Exception as math_label_error:
+                    print(f"⚠️ MATH LABEL ERROR: {math_label_error}")
+                        
+        except Exception as e:
+            print(f"⚠️ CHANNEL LABEL UPDATE ERROR: {e}")
+    
     def setupCursors(self):
         """Setup NEW measurement cursors: X1, X2, Y1, Y2, FFT"""
         # New cursor system: X1, X2 (vertical/time), Y1, Y2 (horizontal/voltage), FFT (vertical/frequency)
@@ -915,9 +1029,12 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         pass
     
     def updateViewRange(self):
-        """Update the view range based on time and voltage divisions"""
-        # Calculate time range (horizontal)
+        """Update the view range based on time and voltage divisions with safety limits"""
+        # Calculate time range (horizontal) with safety limits
         time_range = self.horizontal_divisions * self.time_div / 1000.0  # Convert ms to seconds
+        
+        # Apply safety limits to prevent extreme zoom-out that causes crashes
+        time_range = max(0.001, min(time_range, 1000.0))  # Limit between 1ms and 1000s
         
         # Calculate voltage range (vertical) - use maximum voltage division for proper scaling
         enabled_voltage_divs = [self.voltage_div[i] for i in range(4) if self.channel_enabled[i]]
@@ -928,22 +1045,462 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             max_voltage_div = max(self.voltage_div)
             voltage_range = self.vertical_divisions * max_voltage_div
         
-        # Set view range with proper oscilloscope scaling
-        self.plot_widget.setXRange(0, time_range, padding=0)
-        print(f"📊 VIEW: X axis set to [0, {time_range:.3f}s]")
-        self.plot_widget.setYRange(-voltage_range/2, voltage_range/2, padding=0)
+        # Apply safety limits to voltage range
+        voltage_range = max(0.001, min(voltage_range, 1000.0))  # Limit between 1mV and 1000V
         
-        # Update tick spacing based on current divisions
+        # Set view range with proper oscilloscope scaling and safety padding
+        self.plot_widget.setXRange(0, time_range, padding=0.05)  # 5% padding for safety
+        print(f"📊 VIEW: X axis set to [0, {time_range:.3f}s]")
+        self.plot_widget.setYRange(-voltage_range/2, voltage_range/2, padding=0.05)  # 5% padding for safety
+        
+        # Update tick spacing based on current divisions with safety limits
         left_axis = self.plot_widget.getAxis('left')
         bottom_axis = self.plot_widget.getAxis('bottom')
         
         tick_voltage_div = max_voltage_div if enabled_voltage_divs else max(self.voltage_div)
         major_tick = max(tick_voltage_div, 1e-6)
         minor_tick = max(major_tick/5, 1e-7)
+        
+        # Apply safety limits to tick spacing
+        major_tick = max(1e-6, min(major_tick, 100.0))  # Limit between 1μV and 100V
+        minor_tick = max(1e-7, min(minor_tick, 10.0))   # Limit between 0.1μV and 10V
+        
         left_axis.setTickSpacing(major=major_tick, minor=minor_tick)
         
         time_div_seconds = self.time_div / 1000.0
-        bottom_axis.setTickSpacing(major=time_div_seconds, minor=time_div_seconds/5)
+        # Apply safety limits to time tick spacing
+        time_div_seconds = max(1e-6, min(time_div_seconds, 100.0))  # Limit between 1μs and 100s
+        minor_time_tick = max(1e-7, min(time_div_seconds/5, 10.0))  # Limit minor ticks
+        
+        bottom_axis.setTickSpacing(major=time_div_seconds, minor=minor_time_tick)
+        
+        # Update axis labels with appropriate units
+        self.updateAxisLabels()
+    
+    def focusOnDataArea(self):
+        """Focus the graph on the actual data area to prevent crashes and improve visibility"""
+        try:
+            # Get current data bounds from all enabled channels
+            data_bounds = self.getDataBounds()
+            if data_bounds:
+                x_min, x_max, y_min, y_max = data_bounds
+                
+                # Add small padding around data
+                x_padding = (x_max - x_min) * 0.1 if x_max > x_min else 0.1
+                y_padding = (y_max - y_min) * 0.1 if y_max > y_min else 0.1
+                
+                # Apply safety limits
+                x_min = max(x_min - x_padding, 0)
+                x_max = min(x_max + x_padding, 1000.0)
+                y_min = max(y_min - y_padding, -1000.0)
+                y_max = min(y_max + y_padding, 1000.0)
+                
+                # Set focused view range
+                self.plot_widget.setXRange(x_min, x_max, padding=0)
+                self.plot_widget.setYRange(y_min, y_max, padding=0)
+                
+                print(f"🎯 FOCUS: Data area focused to X:[{x_min:.3f}, {x_max:.3f}] Y:[{y_min:.3f}, {y_max:.3f}]")
+        except Exception as e:
+            print(f"⚠️ FOCUS: Error focusing on data area: {e}")
+    
+    def getDataBounds(self):
+        """Get the bounds of all visible data across all channels"""
+        try:
+            x_min = x_max = y_min = y_max = None
+            
+            for i, curve in enumerate(self.channel_curves):
+                if self.channel_enabled[i] and curve.isVisible():
+                    data = curve.getData()
+                    if data and len(data[0]) > 0 and len(data[1]) > 0:
+                        x_data, y_data = data
+                        if x_min is None:
+                            x_min, x_max = min(x_data), max(x_data)
+                            y_min, y_max = min(y_data), max(y_data)
+                        else:
+                            x_min = min(x_min, min(x_data))
+                            x_max = max(x_max, max(x_data))
+                            y_min = min(y_min, min(y_data))
+                            y_max = max(y_max, max(y_data))
+            
+            if x_min is not None:
+                return (x_min, x_max, y_min, y_max)
+            return None
+        except Exception as e:
+            print(f"⚠️ BOUNDS: Error getting data bounds: {e}")
+            return None
+    
+    def onViewRangeChangedSafe(self):
+        """CRASH-PREVENTION: Safe handler for view range changes with debouncing"""
+        try:
+            # Check if timer exists
+            if not hasattr(self, 'axis_update_timer'):
+                print("⚠️ RANGE CHANGE: Timer not initialized yet, skipping debounced update")
+                return
+            
+            # Mark that an update is needed
+            self.pending_axis_update = True
+            
+            # Start/restart the debounced timer
+            self.axis_update_timer.stop()  # Cancel any pending update
+            self.axis_update_timer.start(self.axis_update_throttle_ms)  # Start new timer
+            
+            print("📊 RANGE CHANGE: Debounced update scheduled")
+            
+        except Exception as e:
+            print(f"⚠️ RANGE CHANGE SAFE ERROR: {e}")
+    
+    def performAxisUpdate(self):
+        """CRASH-PREVENTION: Perform the actual axis update with safety checks"""
+        try:
+            # Prevent overlapping updates
+            if self.axis_update_in_progress:
+                print("📊 AXIS UPDATE: Skipping - update already in progress")
+                return
+            
+            if not self.pending_axis_update:
+                print("📊 AXIS UPDATE: Skipping - no pending update")
+                return
+            
+            self.axis_update_in_progress = True
+            self.pending_axis_update = False
+            
+            # Get current view range with error handling
+            try:
+                view_range = self.plot_widget.getPlotItem().getViewBox().viewRange()
+                if not view_range or len(view_range) != 2:
+                    raise ValueError("Invalid view range")
+                
+                x_range = view_range[0]  # (x_min, x_max)
+                y_range = view_range[1]  # (y_min, y_max)
+                
+                # Validate ranges
+                if len(x_range) != 2 or len(y_range) != 2:
+                    raise ValueError("Invalid range format")
+                
+                x_span = x_range[1] - x_range[0]
+                y_span = y_range[1] - y_range[0]
+                
+                # Safety checks for extreme values
+                if x_span <= 0 or y_span <= 0:
+                    raise ValueError("Invalid span values")
+                
+                if x_span > 1e6 or y_span > 1e6:  # Prevent extreme zoom-out
+                    raise ValueError("Extreme zoom-out detected")
+                
+                if x_span < 1e-12 or y_span < 1e-12:  # Prevent extreme zoom-in
+                    raise ValueError("Extreme zoom-in detected")
+                
+            except Exception as range_error:
+                print(f"⚠️ RANGE VALIDATION ERROR: {range_error}")
+                return
+            
+            # Update axis labels based on current view range
+            self.updateAxisLabelsFromRangeSafe(x_span, y_span, x_range, y_range)
+            
+            # Update channel labels to maintain proper positioning
+            self.updateChannelLabels()
+            
+            # Update throttling timestamp
+            self.last_axis_update_time = time.time() * 1000
+            
+            # Provide user feedback about current zoom level
+            zoom_info = self.getZoomLevelInfo(x_span, y_span)
+            print(f"📊 AXIS UPDATE: X span={x_span:.6f}s, Y span={y_span:.3f}V - {zoom_info}")
+            
+        except Exception as e:
+            print(f"⚠️ AXIS UPDATE ERROR: {e}")
+            import traceback
+            traceback.print_exc()
+        finally:
+            # Always reset the update flag
+            self.axis_update_in_progress = False
+    
+    def onViewRangeChanged(self):
+        """Legacy method - kept for compatibility but not used"""
+        pass
+    
+    def onYRangeChanged(self):
+        """Handle Y-axis range changes specifically for voltage axis updates"""
+        try:
+            # Throttle Y-axis updates to prevent excessive updates during rapid zoom/pan
+            current_time = time.time() * 1000  # Convert to milliseconds
+            if current_time - self.last_axis_update_time < self.axis_update_throttle_ms:
+                return
+            
+            # Get current Y-axis range
+            view_range = self.plot_widget.getPlotItem().getViewBox().viewRange()
+            y_range = view_range[1]  # (y_min, y_max)
+            y_span = y_range[1] - y_range[0]
+            
+            # Update Y-axis tick spacing and labels
+            self.updateYAxisFromRange(y_span, y_range)
+            
+            # Update throttling timestamp
+            self.last_axis_update_time = current_time
+            
+            print(f"📊 Y-RANGE CHANGED: Y span={y_span:.6f}V, range=[{y_range[0]:.3f}, {y_range[1]:.3f}]V - labels updated")
+            
+        except Exception as e:
+            print(f"⚠️ Y-RANGE CHANGE ERROR: {e}")
+    
+    def updateYAxisFromRange(self, y_span, y_range):
+        """Update Y-axis labels and tick spacing based on actual Y range"""
+        try:
+            left_axis = self.plot_widget.getAxis('left')
+            
+            # Determine appropriate voltage unit based on Y range span
+            if y_span >= 1.0:
+                voltage_unit = 'V'
+            elif y_span >= 0.001:
+                voltage_unit = 'mV'
+            elif y_span >= 0.000001:
+                voltage_unit = 'μV'
+            else:
+                voltage_unit = 'nV'
+            
+            # Update voltage axis label with enhanced styling
+            self.plot_widget.setLabel('left', 'Voltage', units=voltage_unit,
+                                     **{'font-size': f'{dpi_manager.scale_font_size(12)}pt',
+                                        'font-family': FONTS.get('bold', 'Arial'),
+                                        'color': '#FFFFFF'})
+            
+            # Calculate appropriate tick spacing based on Y range span
+            # For voltage: aim for ~8 major ticks across the range (oscilloscope style)
+            voltage_major_tick = y_span / 8.0  # 8 divisions like oscilloscope
+            voltage_minor_tick = voltage_major_tick / 5.0  # 5 minor ticks per major
+            
+            # Apply safety limits to prevent extreme tick spacing
+            voltage_major_tick = max(1e-9, min(voltage_major_tick, 1000.0))
+            voltage_minor_tick = max(1e-10, min(voltage_minor_tick, 100.0))
+            
+            # Set tick spacing
+            left_axis.setTickSpacing(major=voltage_major_tick, minor=voltage_minor_tick)
+            
+            # CRITICAL FIX: Force the axis to update its range to match the current view
+            # This ensures the tick values are properly aligned with the current view range
+            left_axis.setRange(y_range[0], y_range[1])
+            
+            print(f"📊 Y-AXIS: Voltage major={voltage_major_tick:.2e}, minor={voltage_minor_tick:.2e}, unit={voltage_unit}")
+            print(f"📊 Y-AXIS: Range set to [{y_range[0]:.3f}, {y_range[1]:.3f}]")
+            
+        except Exception as e:
+            print(f"⚠️ Y-AXIS UPDATE ERROR: {e}")
+    
+    def onXRangeChanged(self):
+        """Handle X-axis range changes specifically for time axis updates"""
+        try:
+            # Throttle X-axis updates to prevent excessive updates during rapid zoom/pan
+            current_time = time.time() * 1000  # Convert to milliseconds
+            if current_time - self.last_axis_update_time < self.axis_update_throttle_ms:
+                return
+            
+            # Get current X-axis range
+            view_range = self.plot_widget.getPlotItem().getViewBox().viewRange()
+            x_range = view_range[0]  # (x_min, x_max)
+            x_span = x_range[1] - x_range[0]
+            
+            # Update X-axis tick spacing and labels
+            self.updateXAxisFromRange(x_span, x_range)
+            
+            # Update throttling timestamp
+            self.last_axis_update_time = current_time
+            
+            print(f"📊 X-RANGE CHANGED: X span={x_span:.6f}s, range=[{x_range[0]:.3f}, {x_range[1]:.3f}]s - labels updated")
+            
+        except Exception as e:
+            print(f"⚠️ X-RANGE CHANGE ERROR: {e}")
+    
+    def updateXAxisFromRange(self, x_span, x_range):
+        """Update X-axis labels and tick spacing based on actual X range"""
+        try:
+            bottom_axis = self.plot_widget.getAxis('bottom')
+            
+            # Determine appropriate time unit based on X range span
+            if x_span >= 1.0:
+                time_unit = 's'
+            elif x_span >= 0.001:
+                time_unit = 'ms'
+            elif x_span >= 0.000001:
+                time_unit = 'μs'
+            else:
+                time_unit = 'ns'
+            
+            # Update time axis label with enhanced styling
+            self.plot_widget.setLabel('bottom', 'Time', units=time_unit,
+                                     **{'font-size': f'{dpi_manager.scale_font_size(12)}pt',
+                                        'font-family': FONTS.get('bold', 'Arial'),
+                                        'color': '#FFFFFF'})
+            
+            # Calculate appropriate tick spacing based on X range span
+            # For time: aim for ~8 major ticks across the range (oscilloscope style)
+            time_major_tick = x_span / 8.0  # 8 divisions like oscilloscope
+            time_minor_tick = time_major_tick / 5.0  # 5 minor ticks per major
+            
+            # Apply safety limits to prevent extreme tick spacing
+            time_major_tick = max(1e-9, min(time_major_tick, 1000.0))
+            time_minor_tick = max(1e-10, min(time_minor_tick, 100.0))
+            
+            # Set tick spacing
+            bottom_axis.setTickSpacing(major=time_major_tick, minor=time_minor_tick)
+            
+            # CRITICAL FIX: Force the axis to update its range to match the current view
+            # This ensures the tick values are properly aligned with the current view range
+            bottom_axis.setRange(x_range[0], x_range[1])
+            
+            print(f"📊 X-AXIS: Time major={time_major_tick:.2e}, minor={time_minor_tick:.2e}, unit={time_unit}")
+            print(f"📊 X-AXIS: Range set to [{x_range[0]:.3f}, {x_range[1]:.3f}]")
+            
+        except Exception as e:
+            print(f"⚠️ X-AXIS UPDATE ERROR: {e}")
+    
+    def updateAxisLabelsFromRangeSafe(self, x_span, y_span, x_range, y_range):
+        """CRASH-PREVENTION: Safe axis label update with comprehensive error handling"""
+        try:
+            # Update voltage axis label based on Y range span
+            if y_span >= 1.0:
+                voltage_unit = 'V'
+            elif y_span >= 0.001:
+                voltage_unit = 'mV'
+            elif y_span >= 0.000001:
+                voltage_unit = 'μV'
+            else:
+                voltage_unit = 'nV'
+            
+            # Update time axis label based on X range span
+            if x_span >= 1.0:
+                time_unit = 's'
+            elif x_span >= 0.001:
+                time_unit = 'ms'
+            elif x_span >= 0.000001:
+                time_unit = 'μs'
+            else:
+                time_unit = 'ns'
+            
+            # Update axis labels with enhanced styling and error handling
+            try:
+                self.plot_widget.setLabel('left', 'Voltage', units=voltage_unit,
+                                         **{'font-size': f'{dpi_manager.scale_font_size(12)}pt',
+                                            'font-family': FONTS.get('bold', 'Arial'),
+                                            'color': '#FFFFFF'})
+                
+                self.plot_widget.setLabel('bottom', 'Time', units=time_unit,
+                                         **{'font-size': f'{dpi_manager.scale_font_size(12)}pt',
+                                            'font-family': FONTS.get('bold', 'Arial'),
+                                            'color': '#FFFFFF'})
+            except Exception as label_error:
+                print(f"⚠️ LABEL UPDATE ERROR: {label_error}")
+                return
+            
+            # Update tick spacing with comprehensive error handling
+            try:
+                left_axis = self.plot_widget.getAxis('left')
+                bottom_axis = self.plot_widget.getAxis('bottom')
+                
+                if not left_axis or not bottom_axis:
+                    raise ValueError("Axis objects not available")
+                
+                # Calculate appropriate tick spacing based on range spans
+                voltage_major_tick = y_span / 8.0  # 8 divisions like oscilloscope
+                voltage_minor_tick = voltage_major_tick / 5.0  # 5 minor ticks per major
+                time_major_tick = x_span / 8.0  # 8 divisions like oscilloscope
+                time_minor_tick = time_major_tick / 5.0  # 5 minor ticks per major
+                
+                # Apply safety limits to prevent extreme tick spacing
+                voltage_major_tick = max(1e-9, min(voltage_major_tick, 1000.0))
+                voltage_minor_tick = max(1e-10, min(voltage_minor_tick, 100.0))
+                time_major_tick = max(1e-9, min(time_major_tick, 1000.0))
+                time_minor_tick = max(1e-10, min(time_minor_tick, 100.0))
+                
+                # Set tick spacing with error handling
+                try:
+                    left_axis.setTickSpacing(major=voltage_major_tick, minor=voltage_minor_tick)
+                    bottom_axis.setTickSpacing(major=time_major_tick, minor=time_minor_tick)
+                except Exception as tick_error:
+                    print(f"⚠️ TICK SPACING ERROR: {tick_error}")
+                    return
+                
+                # CRITICAL FIX: Force the axes to update their ranges to match the current view
+                try:
+                    left_axis.setRange(y_range[0], y_range[1])
+                    bottom_axis.setRange(x_range[0], x_range[1])
+                except Exception as range_error:
+                    print(f"⚠️ AXIS RANGE ERROR: {range_error}")
+                    return
+                
+                print(f"📊 TICKS: Voltage major={voltage_major_tick:.2e}, minor={voltage_minor_tick:.2e}, unit={voltage_unit}")
+                print(f"📊 TICKS: Time major={time_major_tick:.2e}, minor={time_minor_tick:.2e}, unit={time_unit}")
+                print(f"📊 TICKS: Y-axis range set to [{y_range[0]:.3f}, {y_range[1]:.3f}]")
+                print(f"📊 TICKS: X-axis range set to [{x_range[0]:.3f}, {x_range[1]:.3f}]")
+                
+            except Exception as axis_error:
+                print(f"⚠️ AXIS UPDATE ERROR: {axis_error}")
+                return
+                
+        except Exception as e:
+            print(f"⚠️ SAFE AXIS UPDATE ERROR: {e}")
+            import traceback
+            traceback.print_exc()
+    
+    def updateAxisLabelsFromRange(self, x_span, y_span):
+        """Legacy method - kept for compatibility but not used"""
+        pass
+    
+    def getZoomLevelInfo(self, x_span, y_span):
+        """Get descriptive information about the current zoom level"""
+        # Determine zoom level descriptions
+        if x_span >= 1.0:
+            time_zoom = "wide time view"
+        elif x_span >= 0.1:
+            time_zoom = "medium time view"
+        elif x_span >= 0.01:
+            time_zoom = "narrow time view"
+        elif x_span >= 0.001:
+            time_zoom = "very narrow time view"
+        else:
+            time_zoom = "ultra-narrow time view"
+        
+        if y_span >= 10.0:
+            voltage_zoom = "wide voltage view"
+        elif y_span >= 1.0:
+            voltage_zoom = "medium voltage view"
+        elif y_span >= 0.1:
+            voltage_zoom = "narrow voltage view"
+        elif y_span >= 0.01:
+            voltage_zoom = "very narrow voltage view"
+        else:
+            voltage_zoom = "ultra-narrow voltage view"
+        
+        return f"labels updated ({time_zoom}, {voltage_zoom})"
+    
+    def updateAxisLabels(self):
+        """Update axis labels with appropriate units based on current divisions"""
+        # Update voltage axis label
+        max_voltage_div = max(self.voltage_div) if any(self.voltage_div) else 1.0
+        if max_voltage_div >= 1.0:
+            voltage_unit = 'V'
+        else:
+            voltage_unit = 'mV'
+        
+        self.plot_widget.setLabel('left', 'Voltage', units=voltage_unit,
+                                 **{'font-size': f'{dpi_manager.scale_font_size(12)}pt',
+                                    'font-family': FONTS.get('bold', 'Arial'),
+                                    'color': '#FFFFFF'})
+        
+        # Update time axis label
+        time_div_seconds = self.time_div / 1000.0
+        if time_div_seconds >= 1.0:
+            time_unit = 's'
+        elif time_div_seconds >= 0.001:
+            time_unit = 'ms'
+        elif time_div_seconds >= 0.000001:
+            time_unit = 'μs'
+        else:
+            time_unit = 'ns'
+        
+        self.plot_widget.setLabel('bottom', 'Time', units=time_unit,
+                                 **{'font-size': f'{dpi_manager.scale_font_size(12)}pt',
+                                    'font-family': FONTS.get('bold', 'Arial'),
+                                    'color': '#FFFFFF'})
     
     def updateScrollingWindow(self, time_data):
         """Update the scrolling window based on incoming time data"""
@@ -1196,35 +1753,7 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             print(f"📡 DISPLAY: Processing data for {len(channels_data)} channels")
             print(f"📡 DISPLAY: Available channels in data: {list(channels_data.keys())}")
             print(f"📡 DISPLAY: Display channel enabled states: {self.channel_enabled}")
-
-            # DEVICE INDEPENDENCE: Auto-enable channels with real oscilloscope data
-            if self.auto_enable_channels:
-                for ch in range(4):
-                    if ch in channels_data:
-                        channel_data = channels_data[ch]
-                        voltage_data = channel_data.get('voltage_data', [])
-
-                        # Check if channel has real varying data (not just zeros or constant values)
-                        if len(voltage_data) > 10:  # Need sufficient data points
-                            voltage_array = np.array(voltage_data)
-                            data_std = np.std(voltage_array)
-                            data_range = np.max(voltage_array) - np.min(voltage_array)
-
-                            # Consider it real data if it has variation
-                            has_real_data = data_std > 0.001 or data_range > 0.01
-
-                            if has_real_data and not self.channel_data_detected[ch]:
-                                print(f"🔧 AUTO-ENABLE: CH{ch} detected real oscilloscope data (std={data_std:.3f}, range={data_range:.3f})")
-                                self.channel_enabled[ch] = True
-                                self.channel_data_detected[ch] = True
-                                self.channel_curves[ch].show()
-                            elif not has_real_data and self.channel_data_detected[ch]:
-                                # Data stopped being real, disable channel
-                                print(f"🔧 AUTO-DISABLE: CH{ch} no longer has real data")
-                                self.channel_enabled[ch] = False
-                                self.channel_data_detected[ch] = False
-                                self.channel_curves[ch].hide()
-
+            
             for ch in range(4):
                 print(f"🔍 DISPLAY CH{ch}: Display enabled={self.channel_enabled[ch]}")
                 
@@ -1340,6 +1869,9 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             if curves_updated:
                 self.plot_widget.update()
                 print("📡 PLOT: Widget updated via signal")
+                
+                # Update channel labels to show which channels are active
+                self.updateChannelLabels()
                 
                 # If we detected scrolling data, set an appropriate time window
                 if has_scrolling_data and self.scrolling_mode:
@@ -1487,6 +2019,10 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         # OPTIMIZATION: Only update FFT if curves were updated and FFT is enabled
         if curves_updated and self.fft_enabled:
             self.updateFFTData()
+        
+        # Update channel labels when curves are updated
+        if curves_updated:
+            self.updateChannelLabels()
     
     def generateTimeArray(self, num_samples):
         """Generate time array for waveform data (left to right)"""
@@ -1597,6 +2133,10 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             # Force update on next cycle if enabling
             if enabled:
                 self.data_dirty_flags[channel] = True
+            
+            # Update channel labels to reflect the change
+            self.updateChannelLabels()
+            
             print(f"🔧 DISPLAY: After - channel_enabled[{channel}] = {self.channel_enabled[channel]}")
             print(f"🔧 CH{channel+1}: {'Enabled' if enabled else 'Disabled'}")
         else:
@@ -1864,6 +2404,30 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
     def stop_timer(self):
         """Alias for stopAcquisition"""
         return self.stopAcquisition()
+    
+    def cleanup(self):
+        """CRASH-PREVENTION: Cleanup method to prevent memory leaks and crashes"""
+        try:
+            # Stop and cleanup axis update timer
+            if hasattr(self, 'axis_update_timer'):
+                self.axis_update_timer.stop()
+                self.axis_update_timer.deleteLater()
+            
+            # Reset update flags
+            self.axis_update_in_progress = False
+            self.pending_axis_update = False
+            
+            print("🧹 CLEANUP: PyQtGraph display cleanup completed")
+            
+        except Exception as e:
+            print(f"⚠️ CLEANUP ERROR: {e}")
+    
+    def __del__(self):
+        """Destructor to ensure cleanup"""
+        try:
+            self.cleanup()
+        except:
+            pass
 
     # NEW FFT METHODS FOR PYQTGRAPH DISPLAY
 

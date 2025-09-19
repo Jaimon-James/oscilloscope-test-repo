@@ -1,4 +1,3 @@
-#portion have no use
 import numpy as np
 
 # Parameters
@@ -19,4 +18,3 @@ with open("step_wave.bin", "wb") as f:
     f.write(wave.tobytes())
 
 print("✅ step_wave.bin generated successfully!")
-#portion have no use

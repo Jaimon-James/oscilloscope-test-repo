@@ -26,7 +26,6 @@ include_files = [
 
     # Font resources (critical for UI)
     "Funnel_Display/",
-    "bin_files/",
 
     
 
@@ -79,7 +78,7 @@ build_exe_options = {
     ],
     "include_msvcr": True,
     "optimize": 2,  # Optimize bytecode
-    "build_exe": "build/KVOA_v3.1"  # Custom build directory
+    "build_exe": "build/KVOA_v3.0"  # Custom build directory
 }
 
 # GUI base (no console window)
@@ -87,7 +86,7 @@ base = "Win32GUI" if sys.platform == "win32" else None
 
 setup(
     name="KVOA",
-    version="3.1",
+    version="3.0",
     description="Keltron Virtual Oscilloscope Application",
     author="KELTRON",
     options={"build_exe": build_exe_options},
