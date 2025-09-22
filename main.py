@@ -9,8 +9,8 @@ import json
 import time
 import numpy as np
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
-                             QHBoxLayout,QLabel, QComboBox, QPushButton, QSizePolicy, QScrollArea, QTextEdit, QShortcut)
-from PyQt5.QtCore import Qt, QTimer
+                             QHBoxLayout, QLabel, QComboBox, QPushButton, QSizePolicy, QScrollArea, QTextEdit, QShortcut, QSplitter)
+from PyQt5.QtCore import Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import (QGuiApplication, QKeySequence, QIcon)
 
 
@@ -21,9 +21,67 @@ from PyQt5.QtGui import (QGuiApplication, QKeySequence, QIcon)
 
 # Import the AbletonKnob from ab_knob.py
 from ab_knob import AbletonKnob
+from PyQt5.QtWidgets import QDial
 
 # Add performance optimization imports
-from PyQt5.QtCore import QTimer
+
+class CustomQDialKnob(QDial):
+    """Custom QDial-based knob that maintains AbletonKnob interface"""
+    valueChanged = pyqtSignal(float)
+    
+    def __init__(self, size=70, min_val=0, max_val=100, initial_val=55, label="", unit=""):
+        super().__init__()
+        self.min_val = min_val
+        self.max_val = max_val
+        self.label = label
+        self.unit = unit
+        
+        # Set QDial properties
+        self.setRange(int(min_val), int(max_val))
+        self.setValue(int(initial_val))
+        self.setNotchesVisible(True)
+        self.setWrapping(False)
+        
+        # Set size
+        self.setFixedSize(size, size)
+        
+        # Style the QDial to match Ableton theme
+        self.setStyleSheet(f"""
+            QDial {{
+                background-color: #ACAEAE;
+                border: 2px solid #2A2A2A;
+                border-radius: {size//2}px;
+            }}
+            QDial::groove {{
+                background: #8C8C8C;
+                border: 1px solid #2A2A2A;
+                border-radius: {size//2}px;
+            }}
+            QDial::handle {{
+                background: #00CCFF;
+                border: 2px solid #2A2A2A;
+                border-radius: 8px;
+                width: 16px;
+                height: 16px;
+            }}
+        """)
+        
+        # Connect QDial's built-in valueChanged signal to our custom handler
+        # Use super() to access QDial's valueChanged signal, not our custom one
+        super(CustomQDialKnob, self).valueChanged.connect(self._onValueChanged)
+    
+    def _onValueChanged(self, value):
+        """Convert QDial's int value to float and emit our custom signal"""
+        # Emit our custom valueChanged signal with float value
+        self.valueChanged.emit(float(value))
+    
+    def set_value(self, value):
+        """Set the knob value (maintains AbletonKnob interface)"""
+        self.setValue(int(value))
+    
+    def get_value(self):
+        """Get the knob value (maintains AbletonKnob interface)"""
+        return float(self.value())
 
 
 # Performance optimization class for throttling updates
@@ -424,23 +482,29 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         optimal_width, optimal_height = dpi_manager.get_optimal_window_size()
         min_width, min_height = dpi_manager.get_minimum_window_size()
 
+        # FIXED: Ensure splitter minimums (graph 600 + controls 350 + margins 50 = 1000 min)
+        min_width = max(min_width, 1000)  # Graph 600 + Controls 350 + Handle/Margins 50
+        min_height = max(min_height, 600)
+
         # Set minimum size to ensure all controls are always visible
         self.setMinimumSize(min_width, min_height)
 
-        # Set initial size and position
-        self.resize(optimal_width, optimal_height)
+        # NEW: Set initial size to ensure full visibility
+        initial_width = max(optimal_width, 1200)  # Ensure enough space for both panels
+        initial_height = max(optimal_height, 800)
+        self.resize(initial_width, initial_height)
 
         # Center window on screen
         screen = QGuiApplication.primaryScreen()
         if screen:
             screen_geometry = screen.availableGeometry()
-            x = (screen_geometry.width() - optimal_width) // 2
-            y = (screen_geometry.height() - optimal_height) // 2
+            x = (screen_geometry.width() - initial_width) // 2
+            y = (screen_geometry.height() - initial_height) // 2
             self.move(max(0, x), max(0, y))
 
         print(f"DEBUG: Responsive Window Setup:")
         print(f"  Minimum size: {min_width}x{min_height}")
-        print(f"  Initial size: {optimal_width}x{optimal_height}")
+        print(f"  Initial size: {initial_width}x{initial_height}")
         print(f"  Screen breakpoint: {dpi_manager.get_current_breakpoint()}")
         print(f"  Compact layout: {dpi_manager.should_use_compact_layout()}")
         print(f"  Vertical layout: {dpi_manager.should_use_vertical_layout()}")
@@ -478,6 +542,17 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
 
         # Update layout responsiveness based on new window size
         new_size = event.size()
+
+        # FIXED: Rebalance splitter on resize - ensure controls don't squeeze below min
+        if hasattr(self, 'main_splitter'):
+            current_sizes = self.main_splitter.sizes()
+            total_width = new_size.width()
+            # Ensure controls get at least 350px, graph fills rest
+            min_controls = 350
+            if current_sizes[1] < min_controls:
+                new_sizes = [max(0, total_width - min_controls - 8), min_controls]  # 8px for handle
+                self.main_splitter.setSizes(new_sizes)
+                print(f"DEBUG: Auto-resized splitter to {new_sizes}")
 
         # Check if we need to switch layout modes
         current_compact = dpi_manager.should_use_compact_layout()
@@ -536,11 +611,11 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
                                          responsive_margins, responsive_margins)
         central_widget.setLayout(main_container)
         
-        # Top horizontal layout for scope display + controls (68% / 32%)
-        top_layout = QHBoxLayout()
-        top_layout.setSpacing(dpi_manager.get_scaled_spacing(10))
+        # NEW: Create horizontal splitter for scope display + controls with user-draggable divider
+        self.main_splitter = QSplitter(Qt.Horizontal)
+        self.main_splitter.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         
-        # Oscilloscope display (68% width) - Choose between original and PyQtGraph version
+        # Oscilloscope display - Choose between original and PyQtGraph version
         USE_PYQTGRAPH = True  # Set to True to use PyQtGraph display, False for original
         
         if USE_PYQTGRAPH:
@@ -696,35 +771,39 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             }}
         """)
         
-        # Enhanced responsive width allocation
+        # NEW: Enhanced responsive width allocation for splitter
         breakpoint = dpi_manager.get_current_breakpoint()
         compact_layout = dpi_manager.should_use_compact_layout()
 
         if compact_layout or breakpoint == 'small':
             # Compact layout: give more space to controls
-            graph_stretch = 55  # 55% for graph
-            controls_stretch = 45  # 45% for controls
-            print(f"DEBUG: Compact layout - Graph: {graph_stretch}%, Controls: {controls_stretch}%")
+            graph_width = 600  # Fixed minimum for graph
+            controls_width = 400  # Fixed minimum for controls
+            print(f"DEBUG: Compact layout - Graph: {graph_width}px, Controls: {controls_width}px")
         elif breakpoint == 'medium':
             # Standard layout
-            graph_stretch = 65  # 65% for graph
-            controls_stretch = 35  # 35% for controls
-            print(f"DEBUG: Standard layout - Graph: {graph_stretch}%, Controls: {controls_stretch}%")
+            graph_width = 800  # Fixed minimum for graph
+            controls_width = 350  # Fixed minimum for controls
+            print(f"DEBUG: Standard layout - Graph: {graph_width}px, Controls: {controls_width}px")
         else:
             # Large screens: more space for graph
-            graph_stretch = 75  # 75% for graph
-            controls_stretch = 25  # 25% for controls
-            print(f"DEBUG: Large screen layout - Graph: {graph_stretch}%, Controls: {controls_stretch}%")
+            graph_width = 900  # Fixed minimum for graph
+            controls_width = 300  # Fixed minimum for controls
+            print(f"DEBUG: Large screen layout - Graph: {graph_width}px, Controls: {controls_width}px")
             
-        top_layout.addWidget(self.scope_display, graph_stretch)
+        # NEW: Add scope display to splitter (index 0)
+        self.main_splitter.addWidget(self.scope_display)
         
-        # Control panels with scroll area
+        # Control panels with scroll area - FIXED: Change size policy
         controls_scroll = QScrollArea()
         controls_scroll.setWidgetResizable(True)
-        controls_scroll.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
+        controls_scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)  # FIXED: Expanding horizontal too
         controls_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         controls_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        top_layout.addWidget(controls_scroll, controls_stretch)
+        controls_scroll.setMinimumWidth(350)  # FIXED: Ensure minimum width for visibility
+        
+        # NEW: Add controls to splitter (index 1)
+        self.main_splitter.addWidget(controls_scroll)
         
         controls_widget = QWidget()
         controls_widget.setStyleSheet(f"""
@@ -831,7 +910,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         # Time Base knob with responsive sizing
         responsive_knob_size = dpi_manager.get_responsive_knob_size(45)
         self.timebase_knob_widget = KnobWithControlsWidget(
-            AbletonKnob, size=responsive_knob_size, min_val=0, max_val=100, initial_val=25, label="Time Base", unit="ms/div"
+            CustomQDialKnob, size=responsive_knob_size, min_val=0, max_val=100, initial_val=25, label="Time Base", unit="ms/div"
         )
         self.timebase_knob_widget.valueChanged.connect(self.onTimebaseChanged)
         self.timebase_knob_widget.rangeIncremented.connect(self.onTimebaseRangeIncrement)
@@ -862,7 +941,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         
         # Voltage division knob with responsive sizing
         self.voltage_knob_widget = KnobWithControlsWidget(
-            AbletonKnob, size=responsive_knob_size, min_val=0, max_val=100, initial_val=40, label="V/Div", unit="V/div"
+            CustomQDialKnob, size=responsive_knob_size, min_val=0, max_val=100, initial_val=40, label="V/Div", unit="V/div"
         )
         self.voltage_knob_widget.valueChanged.connect(self.onVoltageChanged)
         self.voltage_knob_widget.rangeIncremented.connect(self.onVoltageRangeIncrement)
@@ -932,7 +1011,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         trigger_layout.addWidget(trigger_header)
         
         # Trigger knob
-        self.trigger_knob = AbletonKnob(size=45, min_val=0, max_val=100, initial_val=50,
+        self.trigger_knob = CustomQDialKnob(size=45, min_val=0, max_val=100, initial_val=50,
                                       label="Trigger", unit="%")
         self.trigger_knob.valueChanged.connect(self.onTriggerChanged)
         trigger_layout.addWidget(self.trigger_knob, 0, Qt.AlignCenter)
@@ -1175,8 +1254,8 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         second_row_layout.setContentsMargins(0, 0, 0, 0)
         second_row_widget.setLayout(second_row_layout)
         
-        # Set maximum height to match DIV BASE panel height
-        second_row_widget.setMaximumHeight(dpi_manager.scale_size(220))
+        # Remove fixed height to allow vertical expansion
+        # second_row_widget.setMaximumHeight(dpi_manager.scale_size(220))
         
         # NIT (Non-Interactive Terminal) - Spans 2/3 width (DIV BASE + TRIGGER width)
         terminal_widget = QWidget()
@@ -1442,8 +1521,8 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         fft_panel_layout.setContentsMargins(0, 0, 0, 0)
         fft_panel_widget.setLayout(fft_panel_layout)
         
-        # Set maximum height to match DIV BASE panel height
-        fft_panel_widget.setMaximumHeight(dpi_manager.scale_size(220))
+        # Remove fixed height to allow vertical expansion
+        # fft_panel_widget.setMaximumHeight(dpi_manager.scale_size(220))
         
         # FFT Panel - Same width as NIT terminal (2/3 width)
         fft_panel = QWidget()
@@ -1809,7 +1888,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         console_a_layout.addWidget(self.fft_cursor_value_label, 0, Qt.AlignCenter)
         
         # Zoom Knob (Bottom)
-        self.fft_zoom_knob = AbletonKnob(size=45, min_val=0, max_val=100, initial_val=50)
+        self.fft_zoom_knob = CustomQDialKnob(size=45, min_val=0, max_val=100, initial_val=50)
         self.fft_zoom_knob.valueChanged.connect(self.onFFTZoomChanged)
         
         self.fft_zoom_value_label = QLabel("zoom 50")
@@ -1968,8 +2047,19 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         controls_layout.addStretch()
         controls_scroll.setWidget(controls_widget)
         
-        # Add the top layout (scope + controls) to main container and ensure it expands
-        main_container.addLayout(top_layout)
+        # NEW: Configure splitter properties - ENHANCED
+        self.main_splitter.setSizes([graph_width, controls_width])
+        self.main_splitter.setCollapsible(0, False)  # Prevent scope display from collapsing
+        self.main_splitter.setCollapsible(1, False)  # Prevent controls from collapsing
+        self.main_splitter.setStretchFactor(0, 3)    # FIXED: Graph takes 75% extra space
+        self.main_splitter.setStretchFactor(1, 1)    # FIXED: Controls take 25% extra space
+        self.main_splitter.setHandleWidth(8)         # FIXED: Wider handle for easier dragging
+
+        # NEW: Debug splitter movement (add signal for logging)
+        self.main_splitter.splitterMoved.connect(self.onSplitterMoved)
+        
+        # NEW: Add the splitter (scope + controls) to main container and ensure it expands
+        main_container.addWidget(self.main_splitter)
         main_container.setStretch(0, 10)  # increased stretch to fill space from removed status bar
 
 
@@ -2089,6 +2179,50 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
 
         # Force immediate waveform generation for testing
         QTimer.singleShot(100, self.scope_display.generateChannelWaveforms)
+        
+        # NEW: Debug print statements to verify splitter setup
+        print("\n" + "="*60)
+        print("🔧 DEBUG: Layout Setup Verification")
+        print("="*60)
+        print(f"Window size: {self.size()}")
+        print(f"Splitter exists: {hasattr(self, 'main_splitter')}")
+        if hasattr(self, 'main_splitter'):
+            print(f"Splitter sizes: {self.main_splitter.sizes()}")
+            print(f"Splitter widget count: {self.main_splitter.count()}")
+            print(f"Splitter collapsible (0): {self.main_splitter.isCollapsible(0)}")
+            print(f"Splitter collapsible (1): {self.main_splitter.isCollapsible(1)}")
+        else:
+            print("❌ ERROR: No splitter found!")
+        print("="*60)
+        
+        # NEW: Debug widget hierarchy
+        self.debug_hierarchy()
+
+    def onSplitterMoved(self, pos, index):
+        """Debug splitter resize events"""
+        sizes = self.main_splitter.sizes()
+        print(f"DEBUG: Splitter moved - Index: {index}, Position: {pos}, New Sizes: {sizes}")
+
+    def debug_splitter(self):
+        """Debug method to print splitter info (call from button or console)"""
+        if hasattr(self, 'main_splitter'):
+            print(f"SPLITTER DEBUG:")
+            print(f"  Sizes: {self.main_splitter.sizes()}")
+            print(f"  Count: {self.main_splitter.count()}")
+            print(f"  Collapsible (0/graph): {self.main_splitter.isCollapsible(0)}")
+            print(f"  Collapsible (1/controls): {self.main_splitter.isCollapsible(1)}")
+            print(f"  Handle Width: {self.main_splitter.handleWidth()}")
+            print(f"  Window Size: {self.size()}")
+            # Note: controls_scroll is local to setupUI, so we can't access it here
+            print(f"  Controls scroll area minimum width should be 350px")
+        else:
+            print("ERROR: No splitter found!")
+
+    def debug_hierarchy(self):
+        """Debug method to print widget hierarchy"""
+        print("\n=== Widget Tree ===")
+        self.dumpObjectTree()  # Prints full hierarchy to console
+        print("==================\n")
 
     def setupButtonShortcuts(self, clear_btn, measure_btn, auto_btn, default_btn, undo_btn, config_btn):
         """Setup keyboard shortcuts for main control buttons"""

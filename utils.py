@@ -1,3 +1,4 @@
+
 """
 Core utilities for the Keltroscope Virtual Oscilloscope.
 Contains DPI management, font loading, and global constants.
