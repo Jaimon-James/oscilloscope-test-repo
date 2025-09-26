@@ -13,7 +13,7 @@ import os
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                             QHBoxLayout, QGridLayout, QFrame, QGraphicsView,
                             QGroupBox, QSpinBox, QDial, QComboBox, QPushButton,
-                            QLabel, QRadioButton, QMenuBar, QStatusBar, QMenu, 
+                            QLabel, QRadioButton, QCheckBox, QMenuBar, QStatusBar, QMenu, 
                             QAction, QProgressBar, QSpacerItem, QSizePolicy, QTextEdit)
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QFont
@@ -36,8 +36,21 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         # Connect all the controls to the existing backend functionality
         self.connect_controls_to_backend()
         
+        # Initialize new discrete voltage system
+        self.initialize_discrete_voltage_system()
+        
         # Initialize terminal display with sample data - matching existing implementation
         self.updateTerminalDisplay()
+    
+    def initialize_discrete_voltage_system(self):
+        """Initialize the new discrete voltage system"""
+        # New discrete voltage division system
+        self.voltage_steps = [0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0]  # Discrete voltage steps
+        self.voltage_step_index = 3  # Start at 1.0V (index 3)
+        self.voltage_range_multipliers = [0.1, 1.0, 10.0, 100.0, 1000.0]  # Range multipliers
+        self.voltage_range_index = 1  # Start at 1x multiplier
+        
+        print("🔧 VOLTAGE: Initialized discrete voltage system")
     
     def setup_new_ui(self):
         """Setup the new UI layout while preserving backend functionality"""
@@ -401,14 +414,13 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.rightUpperVerticalLayout.addWidget(self.measure_display)
         
     def create_top_panels(self):
-        """Create the top panels (Timebase, Trigger, Cursor)"""
+        """Create the top panels (Timebase, Trigger) with 70:30 ratio"""
         self.topPanelsHorizontalLayout = QHBoxLayout()
         self.topPanelsHorizontalLayout.setContentsMargins(0, 0, 0, 0)
         self.topPanelsHorizontalLayout.setSpacing(6)
-        # Ensure equal distribution of space among panels
-        self.topPanelsHorizontalLayout.setStretch(0, 1)  # Timebase panel
-        self.topPanelsHorizontalLayout.setStretch(1, 1)  # Trigger panel
-        self.topPanelsHorizontalLayout.setStretch(2, 1)  # Cursor panel
+        # Set 70:30 ratio for timebase and trigger panels
+        self.topPanelsHorizontalLayout.setStretch(0, 7)  # Timebase panel (70%)
+        self.topPanelsHorizontalLayout.setStretch(1, 3)  # Trigger panel (30%)
         
         # Timebase Panel
         self.create_timebase_panel()
@@ -416,18 +428,18 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         # Trigger Panel
         self.create_trigger_panel()
         
-        # Cursor Panel
-        self.create_cursor_panel()
-        
         self.topPanelsHorizontalLayout.addWidget(self.Time_Div_Pannel)
         self.topPanelsHorizontalLayout.addWidget(self.TriggerPanel)
-        self.topPanelsHorizontalLayout.addWidget(self.CursorPanel)
         
     def create_fft_math_panels(self):
-        """Create FFT and Math panels for the right section"""
+        """Create FFT, Math, and Console A panels for the right section"""
         self.fftMathHorizontalLayout = QHBoxLayout()
         self.fftMathHorizontalLayout.setContentsMargins(0, 0, 0, 0)
         self.fftMathHorizontalLayout.setSpacing(6)
+        # Ensure equal distribution of space among panels
+        self.fftMathHorizontalLayout.setStretch(0, 1)  # FFT panel
+        self.fftMathHorizontalLayout.setStretch(1, 1)  # Math panel
+        self.fftMathHorizontalLayout.setStretch(2, 1)  # Console A panel
         
         # FFT Panel
         self.create_fft_panel()
@@ -435,15 +447,19 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         # Math Panel
         self.create_math_panel()
         
+        # Console A Panel (Cursor Panel)
+        self.create_cursor_panel()
+        
         self.fftMathHorizontalLayout.addWidget(self.FFTpanel)
         self.fftMathHorizontalLayout.addWidget(self.MathPanel)
+        self.fftMathHorizontalLayout.addWidget(self.CursorPanel)
         
     def create_timebase_panel(self):
         """Create Timebase Panel"""
         self.Time_Div_Pannel = QGroupBox("Timebase")
         self.Time_Div_Pannel.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         # Set minimum height to accommodate larger dials
-        self.Time_Div_Pannel.setMinimumHeight(150)  # Reduced height to match cursor panel
+        self.Time_Div_Pannel.setMinimumHeight(200)  # Increased height to accommodate larger dials
         # Make timebase panel header white
         self.Time_Div_Pannel.setStyleSheet("""
             QGroupBox {
@@ -478,18 +494,18 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.timebasedial.setRange(0, 100)  # Fine adjustment range (matching existing)
         self.timebasedial.setValue(25)  # Default value (matching existing initial_val=25)
         self.timebasedial.setNotchesVisible(True)  # Show notches
-        self.timebasedial.setMaximumSize(120, 120)  # Increased size for timebase dial
+        self.timebasedial.setMaximumSize(180, 180)  # Increased size for timebase dial
         
         # Time base value label (shows calculated value)
         self.timebaseValueLabel = QLabel("2.5ms")  # Initial value matching existing
         self.timebaseValueLabel.setAlignment(Qt.AlignCenter)
         self.timebaseValueLabel.setStyleSheet("QLabel { background-color: #f0f0f0; border: 1px solid #ccc; padding: 2px; }")
         
-        # Voltage division spinbox (acts as multiplier/scale factor)
+        # Voltage division spinbox (acts as range multiplier)
         self.voltageDivisionSpinBox = QSpinBox()
         self.voltageDivisionSpinBox.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
-        self.voltageDivisionSpinBox.setRange(0, 1)  # Range multiplier (0 = volts, 1 = millivolts, matching existing)
-        self.voltageDivisionSpinBox.setValue(0)  # Default multiplier (volts)
+        self.voltageDivisionSpinBox.setRange(0, 4)  # Range multiplier (0-4 for 0.1x to 1000x)
+        self.voltageDivisionSpinBox.setValue(1)  # Default multiplier (1x)
         self.voltageDivisionSpinBox.setSuffix("x")  # Add 'x' suffix to indicate multiplier
         
         # Voltage division dial (fine adjustment) - matching existing range
@@ -498,7 +514,7 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.voltagadivisondial.setRange(0, 100)  # Fine adjustment range (matching existing)
         self.voltagadivisondial.setValue(40)  # Default value (matching existing initial_val=40)
         self.voltagadivisondial.setNotchesVisible(True)  # Show notches
-        self.voltagadivisondial.setMaximumSize(120, 120)  # Increased size for voltage division dial
+        self.voltagadivisondial.setMaximumSize(180, 180)  # Increased size for voltage division dial
         
         # Voltage division value label (shows calculated value)
         self.voltageValueLabel = QLabel("40.0V")  # Initial value matching existing
@@ -512,35 +528,21 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.voltageDivisionSpinBox.valueChanged.connect(self.update_voltage_label)
         
         # Add descriptive labels with white color
-        timebaseRangeLabel = QLabel("Range:")
+        timebaseRangeLabel = QLabel("Time/Div:")
         timebaseRangeLabel.setAlignment(Qt.AlignCenter)
         timebaseRangeLabel.setStyleSheet("QLabel { color: white; font-weight: bold; }")
         
-        timebaseDialLabel = QLabel("Fine:")
-        timebaseDialLabel.setAlignment(Qt.AlignCenter)
-        timebaseDialLabel.setStyleSheet("QLabel { color: white; font-weight: bold; }")
         
-        timebaseValueLabel = QLabel("Value:")
-        timebaseValueLabel.setAlignment(Qt.AlignCenter)
-        timebaseValueLabel.setStyleSheet("QLabel { color: white; font-weight: bold; }")
         
-        voltageRangeLabel = QLabel("Range:")
+        voltageRangeLabel = QLabel("Volt/Div:")
         voltageRangeLabel.setAlignment(Qt.AlignCenter)
         voltageRangeLabel.setStyleSheet("QLabel { color: white; font-weight: bold; }")
         
-        voltageDialLabel = QLabel("Fine:")
-        voltageDialLabel.setAlignment(Qt.AlignCenter)
-        voltageDialLabel.setStyleSheet("QLabel { color: white; font-weight: bold; }")
         
-        voltageValueLabel = QLabel("Value:")
-        voltageValueLabel.setAlignment(Qt.AlignCenter)
-        voltageValueLabel.setStyleSheet("QLabel { color: white; font-weight: bold; }")
         
         # Layout: Row 0 - Time base controls, Row 1 - Voltage controls
         # Time base row
         self.timeDivGridLayout.addWidget(timebaseRangeLabel, 0, 0)
-        self.timeDivGridLayout.addWidget(timebaseDialLabel, 0, 1)
-        self.timeDivGridLayout.addWidget(timebaseValueLabel, 0, 2)
         
         self.timeDivGridLayout.addWidget(self.timebaserange, 1, 0)
         self.timeDivGridLayout.addWidget(self.timebasedial, 1, 1)
@@ -548,8 +550,6 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         
         # Voltage division row
         self.timeDivGridLayout.addWidget(voltageRangeLabel, 2, 0)
-        self.timeDivGridLayout.addWidget(voltageDialLabel, 2, 1)
-        self.timeDivGridLayout.addWidget(voltageValueLabel, 2, 2)
         
         self.timeDivGridLayout.addWidget(self.voltageDivisionSpinBox, 3, 0)
         self.timeDivGridLayout.addWidget(self.voltagadivisondial, 3, 1)
@@ -559,8 +559,8 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         """Create Trigger Panel"""
         self.TriggerPanel = QGroupBox("Trigger")
         self.TriggerPanel.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-        # Match the timebase panel size by setting minimum height
-        self.TriggerPanel.setMinimumHeight(150)  # Reduced height to match cursor panel
+        # Match the timebase panel height for perfect top and bottom alignment
+        self.TriggerPanel.setMinimumHeight(200)  # Match timebase panel height for perfect alignment
         # Make trigger panel header white
         self.TriggerPanel.setStyleSheet("""
             QGroupBox {
@@ -614,6 +614,34 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         # Add channel options with None as default (matching existing format)
         self.Channel_Selection_2.addItems(["None", "Channel 1", "Channel 2", "Channel 3", "Channel 4"])
         self.Channel_Selection_2.setCurrentText("None")  # Set None as default
+        # Set white background for better visibility
+        self.Channel_Selection_2.setStyleSheet("""
+            QComboBox {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                border-radius: 3px;
+                padding: 2px 8px;
+            }
+            QComboBox::drop-down {
+                border: none;
+                background-color: white;
+            }
+            QComboBox::down-arrow {
+                image: none;
+                border-left: 5px solid transparent;
+                border-right: 5px solid transparent;
+                border-top: 5px solid black;
+                margin-right: 5px;
+            }
+            QComboBox QAbstractItemView {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                selection-background-color: #0078d4;
+                selection-color: white;
+            }
+        """)
         
         # Edge selection combo box - matching existing implementation
         self.Edge_Selection = QComboBox()
@@ -622,6 +650,34 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         # Add edge options (matching existing format)
         self.Edge_Selection.addItems(["Rising Edge", "Falling Edge"])
         self.Edge_Selection.setCurrentText("Rising Edge")  # Set Rising Edge as default
+        # Set white background for better visibility
+        self.Edge_Selection.setStyleSheet("""
+            QComboBox {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                border-radius: 3px;
+                padding: 2px 8px;
+            }
+            QComboBox::drop-down {
+                border: none;
+                background-color: white;
+            }
+            QComboBox::down-arrow {
+                image: none;
+                border-left: 5px solid transparent;
+                border-right: 5px solid transparent;
+                border-top: 5px solid black;
+                margin-right: 5px;
+            }
+            QComboBox QAbstractItemView {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                selection-background-color: #0078d4;
+                selection-color: white;
+            }
+        """)
         
         # Mode selection combo box - matching existing implementation
         self.Mode_Selection_2 = QComboBox()
@@ -630,8 +686,37 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         # Add mode options with None as default (matching existing order)
         self.Mode_Selection_2.addItems(["None", "Normal", "Auto", "Single"])
         self.Mode_Selection_2.setCurrentText("None")  # Set None as default
+        # Set white background for better visibility
+        self.Mode_Selection_2.setStyleSheet("""
+            QComboBox {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                border-radius: 3px;
+                padding: 2px 8px;
+            }
+            QComboBox::drop-down {
+                border: none;
+                background-color: white;
+            }
+            QComboBox::down-arrow {
+                image: none;
+                border-left: 5px solid transparent;
+                border-right: 5px solid transparent;
+                border-top: 5px solid black;
+                margin-right: 5px;
+            }
+            QComboBox QAbstractItemView {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                selection-background-color: #0078d4;
+                selection-color: white;
+            }
+        """)
         
-        self.triggerVerticalLayout.addWidget(self.Trigger_Dial)
+        # Center the trigger dial horizontally
+        self.triggerVerticalLayout.addWidget(self.Trigger_Dial, 0, Qt.AlignHCenter)
         self.triggerVerticalLayout.addWidget(self.trigger_value_label)
         self.triggerVerticalLayout.addWidget(self.Channel_Selection_2)
         self.triggerVerticalLayout.addWidget(self.Mode_Selection_2)
@@ -701,13 +786,34 @@ class MainWindow(ResponsiveVirtualOscilloscope):
             "None", "Cursor X1", "Cursor X2", "Cursor Y1", "Cursor Y2", "Cursor FFT"
         ])
         self.mode_dropdown.setCurrentText("None")
-        
-        # Target dropdown - matching existing implementation
-        self.target_dropdown = QComboBox()
-        self.target_dropdown.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-        self.target_dropdown.setMaximumHeight(25)
-        self.target_dropdown.addItems(["No Target"])
-        self.target_dropdown.setEnabled(False)  # Disabled by default for "None" mode
+        # Set white background for better visibility
+        self.mode_dropdown.setStyleSheet("""
+            QComboBox {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                border-radius: 3px;
+                padding: 2px 8px;
+            }
+            QComboBox::drop-down {
+                border: none;
+                background-color: white;
+            }
+            QComboBox::down-arrow {
+                image: none;
+                border-left: 5px solid transparent;
+                border-right: 5px solid transparent;
+                border-top: 5px solid black;
+                margin-right: 5px;
+            }
+            QComboBox QAbstractItemView {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                selection-background-color: #0078d4;
+                selection-color: white;
+            }
+        """)
         
         # Action dropdown - matching existing implementation
         self.action_dropdown = QComboBox()
@@ -715,12 +821,40 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.action_dropdown.setMaximumHeight(25)
         self.action_dropdown.addItems(["Reset", "Save"])
         self.action_dropdown.setCurrentText("Reset")
+        # Set white background for better visibility
+        self.action_dropdown.setStyleSheet("""
+            QComboBox {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                border-radius: 3px;
+                padding: 2px 8px;
+            }
+            QComboBox::drop-down {
+                border: none;
+                background-color: white;
+            }
+            QComboBox::down-arrow {
+                image: none;
+                border-left: 5px solid transparent;
+                border-right: 5px solid transparent;
+                border-top: 5px solid black;
+                margin-right: 5px;
+            }
+            QComboBox QAbstractItemView {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                selection-background-color: #0078d4;
+                selection-color: white;
+            }
+        """)
         
         # Add widgets to layout
-        self.cursorPanelVerticalLayout.addWidget(self.control_knob_widget)
+        # Center the control knob widget horizontally
+        self.cursorPanelVerticalLayout.addWidget(self.control_knob_widget, 0, Qt.AlignHCenter)
         self.cursorPanelVerticalLayout.addWidget(self.knob_value_label)
         self.cursorPanelVerticalLayout.addWidget(self.mode_dropdown)
-        self.cursorPanelVerticalLayout.addWidget(self.target_dropdown)
         self.cursorPanelVerticalLayout.addWidget(self.action_dropdown)
         
     def create_middle_section(self):
@@ -793,7 +927,7 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.middleRightVerticalLayout.addWidget(self.Cursor_Toggle_Panel)
         
     def create_channel_panel(self, title, x_dial_name, y_dial_name, x_label_name, y_label_name, x_text, y_text, button_name):
-        """Create individual channel panel"""
+        """Create individual channel panel - matching existing channel button and X/Y position dial behavior"""
         group_box = QGroupBox(title)
         group_box.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         # Make panel header white
@@ -817,38 +951,98 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(4)
         
-        # Toggle button (spans 2 columns)
+        # Get channel index from title (CH1 -> 0, CH2 -> 1, etc.)
+        channel_idx = int(title[-1]) - 1
+        
+        # Channel toggle button - matching existing implementation
         button = QPushButton(title)
         button.setSizePolicy(QSizePolicy.MinimumExpanding, QSizePolicy.Fixed)
+        button.setCheckable(True)  # Make it toggleable like existing channel buttons
+        button.setChecked(False)   # Start with all channels hidden (matching existing behavior)
+        
+        # Set channel-specific colors - matching existing implementation
+        channel_colors = ['#00FFFF', '#FFFF00', '#FF00FF', '#00FF00']  # Cyan, Yellow, Magenta, Green
+        channel_color = channel_colors[channel_idx] if channel_idx < len(channel_colors) else '#FFFFFF'
+        
+        # Apply styling - matching existing channel button styling
+        button.setStyleSheet(f"""
+            QPushButton {{
+                background: #2A2A2A;
+                color: {channel_color};
+                border: 2px solid #000000;
+                border-radius: 10px;
+                font-family: 'Arial';
+                font-size: 13px;
+                font-weight: 600;
+                padding: 8px;
+            }}
+            QPushButton:checked {{
+                background: {channel_color};
+                color: #2A2A2A;
+                border: 2px solid #000000;
+            }}
+        """)
+        
         setattr(self, button_name, button)
         layout.addWidget(button, 0, 0, 1, 2)
         
-        # X and Y dials
+        # X and Y position dials - matching existing X/Y position dial behavior
+        # X position dial (bipolar range -50 to +50, matching existing)
         x_dial = QDial()
         x_dial.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        x_dial.setRange(-50, 50)  # Bipolar range matching existing X position dials
+        x_dial.setValue(0)  # Center position
+        x_dial.setNotchesVisible(True)
         x_dial.setMaximumSize(60, 60)  # Limit maximum size for channel dials
         setattr(self, x_dial_name, x_dial)
         
+        # Y position dial (bipolar range -100 to +100, matching existing)
         y_dial = QDial()
         y_dial.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        y_dial.setRange(-100, 100)  # Bipolar range matching existing Y position dials
+        y_dial.setValue(0)  # Center position
+        y_dial.setNotchesVisible(True)
         y_dial.setMaximumSize(60, 60)  # Limit maximum size for channel dials
         setattr(self, y_dial_name, y_dial)
         
-        # Labels with center alignment and white color
+        # Labels with center alignment and white color - matching existing styling
         x_label = QLabel(x_text)
         x_label.setAlignment(Qt.AlignCenter)
         x_label.setSizePolicy(QSizePolicy.MinimumExpanding, QSizePolicy.Fixed)
-        x_label.setStyleSheet("QLabel { color: white; font-weight: bold; }")
+        x_label.setStyleSheet("""
+            QLabel {
+                color: rgba(240, 240, 240, 0.95);
+                font-family: 'Arial';
+                font-size: 10px;
+                font-weight: 500;
+                background: transparent;
+                border: none;
+                padding: 2px;
+                margin: 0px;
+            }
+        """)
         setattr(self, x_label_name, x_label)
         
         y_label = QLabel(y_text)
         y_label.setAlignment(Qt.AlignCenter)
         y_label.setSizePolicy(QSizePolicy.MinimumExpanding, QSizePolicy.Fixed)
-        y_label.setStyleSheet("QLabel { color: white; font-weight: bold; }")
+        y_label.setStyleSheet("""
+            QLabel {
+                color: rgba(240, 240, 240, 0.95);
+                font-family: 'Arial';
+                font-size: 10px;
+                font-weight: 500;
+                background: transparent;
+                border: none;
+                padding: 2px;
+                margin: 0px;
+            }
+        """)
         setattr(self, y_label_name, y_label)
         
-        layout.addWidget(x_dial, 1, 0)
-        layout.addWidget(y_dial, 1, 1)
+        # Center the X and Y dials horizontally within their columns
+        layout.addWidget(x_dial, 1, 0, Qt.AlignHCenter)
+        layout.addWidget(y_dial, 1, 1, Qt.AlignHCenter)
         layout.addWidget(x_label, 2, 0)
         layout.addWidget(y_label, 2, 1)
         
@@ -857,11 +1051,12 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         
         
     def create_fft_panel(self):
-        """Create FFT Panel"""
+        """Create FFT Panel - matching existing FFT panel behavior"""
         self.FFTpanel = QGroupBox("FFT")
         self.FFTpanel.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-        # Set compact height to prevent overlaps
-        self.FFTpanel.setMaximumHeight(120)
+        # Match trigger panel size for perfect alignment
+        self.FFTpanel.setMinimumHeight(150)  # Match trigger panel size
+        self.FFTpanel.setMaximumHeight(150)  # Match trigger panel size for perfect alignment
         # Make FFT panel header white
         self.FFTpanel.setStyleSheet("""
             QGroupBox {
@@ -883,21 +1078,123 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.fftVerticalLayout.setContentsMargins(6, 6, 6, 6)
         self.fftVerticalLayout.setSpacing(4)
         
-        # FFT toggle button
+        # FFT toggle button - matching existing implementation
         self.FFT_Toggle = QPushButton("FFT FUNCTION")
         self.FFT_Toggle.setSizePolicy(QSizePolicy.MinimumExpanding, QSizePolicy.Fixed)
+        self.FFT_Toggle.setCheckable(True)  # Make it toggleable like existing implementation
+        self.FFT_Toggle.setChecked(False)   # Start in OFF state
+        self.FFT_Toggle.setText("OFF")      # Initial state is OFF
         
-        # Channel selection combo box
+        # Initialize FFT enabled state
+        self.fft_enabled = False
+        
+        # Channel selection combo box - matching existing implementation
         self.Channel_Selection = QComboBox()
         self.Channel_Selection.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.Channel_Selection.setMaximumHeight(25)
+        # Add channel options with "None" as default (matching existing format)
+        self.Channel_Selection.addItems(["None", "CH1", "CH2", "CH3", "CH4"])
+        self.Channel_Selection.setCurrentText("None")  # Set None as default
+        # Set white background for better visibility
+        self.Channel_Selection.setStyleSheet("""
+            QComboBox {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                border-radius: 3px;
+                padding: 2px 8px;
+            }
+            QComboBox::drop-down {
+                border: none;
+                background-color: white;
+            }
+            QComboBox::down-arrow {
+                image: none;
+                border-left: 5px solid transparent;
+                border-right: 5px solid transparent;
+                border-top: 5px solid black;
+                margin-right: 5px;
+            }
+            QComboBox QAbstractItemView {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                selection-background-color: #0078d4;
+                selection-color: white;
+            }
+        """)
         
-        # Mode selection combo box
+        # Mode selection combo box (Window types) - matching existing implementation
         self.Mode_Selection = QComboBox()
         self.Mode_Selection.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.Mode_Selection.setMaximumHeight(25)
+        # Add window mode options (matching existing format)
+        self.Mode_Selection.addItems(["Window", "Hann", "Hamm", "Blackman", "Kaiser"])
+        self.Mode_Selection.setCurrentText("Window")  # Set Window as default
+        # Set white background for better visibility
+        self.Mode_Selection.setStyleSheet("""
+            QComboBox {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                border-radius: 3px;
+                padding: 2px 8px;
+            }
+            QComboBox::drop-down {
+                border: none;
+                background-color: white;
+            }
+            QComboBox::down-arrow {
+                image: none;
+                border-left: 5px solid transparent;
+                border-right: 5px solid transparent;
+                border-top: 5px solid black;
+                margin-right: 5px;
+            }
+            QComboBox QAbstractItemView {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                selection-background-color: #0078d4;
+                selection-color: white;
+            }
+        """)
         
-        # Scaling selection combo box
+        # Scaling selection combo box - matching existing implementation
         self.Scaling_Selection = QComboBox()
         self.Scaling_Selection.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.Scaling_Selection.setMaximumHeight(25)
+        # Add scaling options (matching existing format)
+        self.Scaling_Selection.addItems(["Scale", "Linear", "Logarithmic"])
+        self.Scaling_Selection.setCurrentText("Scale")  # Set Scale as default
+        # Set white background for better visibility
+        self.Scaling_Selection.setStyleSheet("""
+            QComboBox {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                border-radius: 3px;
+                padding: 2px 8px;
+            }
+            QComboBox::drop-down {
+                border: none;
+                background-color: white;
+            }
+            QComboBox::down-arrow {
+                image: none;
+                border-left: 5px solid transparent;
+                border-right: 5px solid transparent;
+                border-top: 5px solid black;
+                margin-right: 5px;
+            }
+            QComboBox QAbstractItemView {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                selection-background-color: #0078d4;
+                selection-color: white;
+            }
+        """)
         
         self.fftVerticalLayout.addWidget(self.FFT_Toggle)
         self.fftVerticalLayout.addWidget(self.Channel_Selection)
@@ -905,11 +1202,12 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.fftVerticalLayout.addWidget(self.Scaling_Selection)
         
     def create_math_panel(self):
-        """Create Math Panel"""
+        """Create Math Panel - matching existing Math panel behavior"""
         self.MathPanel = QGroupBox("Math")
         self.MathPanel.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-        # Set compact height to prevent overlaps
-        self.MathPanel.setMaximumHeight(120)
+        # Match trigger panel size for perfect alignment
+        self.MathPanel.setMinimumHeight(150)  # Match trigger panel size
+        self.MathPanel.setMaximumHeight(150)  # Match trigger panel size for perfect alignment
         # Make Math panel header white
         self.MathPanel.setStyleSheet("""
             QGroupBox {
@@ -931,21 +1229,128 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.mathVerticalLayout.setContentsMargins(6, 6, 6, 6)
         self.mathVerticalLayout.setSpacing(4)
         
-        # Math function button
+        # Math function button - matching existing implementation
         self.mathFunctionButton = QPushButton("MATH FUNCTION")
         self.mathFunctionButton.setSizePolicy(QSizePolicy.MinimumExpanding, QSizePolicy.Fixed)
+        self.mathFunctionButton.setCheckable(True)  # Make it toggleable like existing implementation
+        self.mathFunctionButton.setChecked(False)   # Start in OFF state
+        self.mathFunctionButton.setText("OFF")      # Initial state is OFF
         
-        # Operation selection combo box
+        # Initialize Math enabled state and variables - matching existing implementation
+        self.math_enabled = False
+        self.math_operation = "+"  # Current math operation (+, -, *, /)
+        self.math_source1 = "Channel 1"  # Source channel 1
+        self.math_source2 = "Channel 2"  # Source channel 2
+        self.math_update_needed = True
+        self.math_result_data = []
+        
+        # Operation selection combo box - matching existing implementation
         self.Operation_Selection = QComboBox()
         self.Operation_Selection.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.Operation_Selection.setMaximumHeight(25)
+        # Add operation options (matching existing format)
+        self.Operation_Selection.addItems(["+", "-", "*", "/"])
+        self.Operation_Selection.setCurrentText("+")  # Set + as default
+        # Set white background for better visibility
+        self.Operation_Selection.setStyleSheet("""
+            QComboBox {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                border-radius: 3px;
+                padding: 2px 8px;
+            }
+            QComboBox::drop-down {
+                border: none;
+                background-color: white;
+            }
+            QComboBox::down-arrow {
+                image: none;
+                border-left: 5px solid transparent;
+                border-right: 5px solid transparent;
+                border-top: 5px solid black;
+                margin-right: 5px;
+            }
+            QComboBox QAbstractItemView {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                selection-background-color: #0078d4;
+                selection-color: white;
+            }
+        """)
         
-        # Channel source 1 combo box
+        # Channel source 1 combo box - matching existing implementation
         self.Channel_Source1 = QComboBox()
         self.Channel_Source1.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.Channel_Source1.setMaximumHeight(25)
+        # Add channel options (matching existing format)
+        self.Channel_Source1.addItems(["Channel 1", "Channel 2", "Channel 3", "Channel 4"])
+        self.Channel_Source1.setCurrentText("Channel 1")  # Set Channel 1 as default
+        # Set white background for better visibility
+        self.Channel_Source1.setStyleSheet("""
+            QComboBox {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                border-radius: 3px;
+                padding: 2px 8px;
+            }
+            QComboBox::drop-down {
+                border: none;
+                background-color: white;
+            }
+            QComboBox::down-arrow {
+                image: none;
+                border-left: 5px solid transparent;
+                border-right: 5px solid transparent;
+                border-top: 5px solid black;
+                margin-right: 5px;
+            }
+            QComboBox QAbstractItemView {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                selection-background-color: #0078d4;
+                selection-color: white;
+            }
+        """)
         
-        # Channel source 2 combo box
+        # Channel source 2 combo box - matching existing implementation
         self.Channel_Source2 = QComboBox()
         self.Channel_Source2.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.Channel_Source2.setMaximumHeight(25)
+        # Add channel options (matching existing format)
+        self.Channel_Source2.addItems(["Channel 1", "Channel 2", "Channel 3", "Channel 4"])
+        self.Channel_Source2.setCurrentText("Channel 2")  # Set Channel 2 as default
+        # Set white background for better visibility
+        self.Channel_Source2.setStyleSheet("""
+            QComboBox {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                border-radius: 3px;
+                padding: 2px 8px;
+            }
+            QComboBox::drop-down {
+                border: none;
+                background-color: white;
+            }
+            QComboBox::down-arrow {
+                image: none;
+                border-left: 5px solid transparent;
+                border-right: 5px solid transparent;
+                border-top: 5px solid black;
+                margin-right: 5px;
+            }
+            QComboBox QAbstractItemView {
+                background-color: white;
+                color: black;
+                border: 1px solid #ccc;
+                selection-background-color: #0078d4;
+                selection-color: white;
+            }
+        """)
         
         self.mathVerticalLayout.addWidget(self.mathFunctionButton)
         self.mathVerticalLayout.addWidget(self.Operation_Selection)
@@ -953,7 +1358,7 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.mathVerticalLayout.addWidget(self.Channel_Source2)
         
     def create_cursor_toggle_panel(self):
-        """Create Cursor Toggle Panel"""
+        """Create Cursor Toggle Panel - matching existing triangle cursor behavior"""
         self.Cursor_Toggle_Panel = QGroupBox("Cursor Toggle")
         self.Cursor_Toggle_Panel.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         # Reduced height for cursor toggle panel to prevent overlaps
@@ -980,30 +1385,42 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.cursorToggleGridLayout.setContentsMargins(6, 6, 6, 6)
         self.cursorToggleGridLayout.setSpacing(4)
         
-        # Create radio buttons with white labels
-        self.X1 = QRadioButton("X1 CURSOR")
+        # Initialize cursor states - matching existing implementation
+        self.cursor_states = {
+            'X1': False, 'X2': False, 'Y1': False, 'Y2': False, 
+            'FFT_X': False, 'FFT_Y': False
+        }
+        
+        # Create checkboxes instead of radio buttons - matching existing triangle cursor behavior
+        self.X1 = QCheckBox("X1 CURSOR")
         self.X1.setSizePolicy(QSizePolicy.MinimumExpanding, QSizePolicy.Fixed)
-        self.X1.setStyleSheet("QRadioButton { color: white; font-weight: bold; }")
+        self.X1.setChecked(False)
+        self.X1.setStyleSheet("color: cyan; font-size: 10px; font-weight: bold; background: transparent; padding: 2px;")
         
-        self.X2 = QRadioButton("X2 CURSOR")
+        self.X2 = QCheckBox("X2 CURSOR")
         self.X2.setSizePolicy(QSizePolicy.MinimumExpanding, QSizePolicy.Fixed)
-        self.X2.setStyleSheet("QRadioButton { color: white; font-weight: bold; }")
+        self.X2.setChecked(False)
+        self.X2.setStyleSheet("color: cyan; font-size: 10px; font-weight: bold; background: transparent; padding: 2px;")
         
-        self.FFT_X = QRadioButton("FFT X CURSOR")
+        self.FFT_X = QCheckBox("FFT X CURSOR")
         self.FFT_X.setSizePolicy(QSizePolicy.MinimumExpanding, QSizePolicy.Fixed)
-        self.FFT_X.setStyleSheet("QRadioButton { color: white; font-weight: bold; }")
+        self.FFT_X.setChecked(False)
+        self.FFT_X.setStyleSheet("color: magenta; font-size: 10px; font-weight: bold; background: transparent; padding: 2px;")
         
-        self.Y1 = QRadioButton("Y1 CURSOR")
+        self.Y1 = QCheckBox("Y1 CURSOR")
         self.Y1.setSizePolicy(QSizePolicy.MinimumExpanding, QSizePolicy.Fixed)
-        self.Y1.setStyleSheet("QRadioButton { color: white; font-weight: bold; }")
+        self.Y1.setChecked(False)
+        self.Y1.setStyleSheet("color: yellow; font-size: 10px; font-weight: bold; background: transparent; padding: 2px;")
         
-        self.Y2 = QRadioButton("Y2 CURSOR")
+        self.Y2 = QCheckBox("Y2 CURSOR")
         self.Y2.setSizePolicy(QSizePolicy.MinimumExpanding, QSizePolicy.Fixed)
-        self.Y2.setStyleSheet("QRadioButton { color: white; font-weight: bold; }")
+        self.Y2.setChecked(False)
+        self.Y2.setStyleSheet("color: yellow; font-size: 10px; font-weight: bold; background: transparent; padding: 2px;")
         
-        self.FFT_Y = QRadioButton("FFT Y CURSOR")
+        self.FFT_Y = QCheckBox("FFT Y CURSOR")
         self.FFT_Y.setSizePolicy(QSizePolicy.MinimumExpanding, QSizePolicy.Fixed)
-        self.FFT_Y.setStyleSheet("QRadioButton { color: white; font-weight: bold; }")
+        self.FFT_Y.setChecked(False)
+        self.FFT_Y.setStyleSheet("color: magenta; font-size: 10px; font-weight: bold; background: transparent; padding: 2px;")
         
         self.cursorToggleGridLayout.addWidget(self.X1, 0, 0)
         self.cursorToggleGridLayout.addWidget(self.X2, 0, 1)
@@ -1037,21 +1454,42 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.controlHorizontalLayout.setContentsMargins(6, 6, 6, 6)
         self.controlHorizontalLayout.setSpacing(6)
         
-        # Create control buttons (removed CONFIG button and progress bar)
-        buttons = [
-            ("Stop_Run_Toggle_Button", "STOP"),
-            ("Clear_Toggle_Button", "CLEAR"),
-            ("Measure_Toggle_Button", "MEASURE"),
-            ("Auto_Toggle_Button", "AUTO"),
-            ("Default_Toggle_Button", "DEFAULT"),
-            ("Undo_Toggle_Button", "UNDO")
-        ]
+        # Create control buttons using ResponsiveStyledButton to match existing oscilloscope behavior
+        from widgets import ResponsiveStyledButton
         
-        for button_name, button_text in buttons:
-            button = QPushButton(button_text)
-            button.setSizePolicy(QSizePolicy.MinimumExpanding, QSizePolicy.Fixed)
-            setattr(self, button_name, button)
-            self.controlHorizontalLayout.addWidget(button)
+        # RUN/STOP Button - checkable with proper state management
+        self.Stop_Run_Toggle_Button = ResponsiveStyledButton("STOP", "run_stop")
+        self.Stop_Run_Toggle_Button.setCheckable(True)
+        self.Stop_Run_Toggle_Button.setChecked(True)  # Start in running state
+        self.Stop_Run_Toggle_Button.setToolTip("Toggle Run/Stop (S)")
+        
+        # CLEAR Button
+        self.Clear_Toggle_Button = ResponsiveStyledButton("CLEAR", "clear")
+        self.Clear_Toggle_Button.setToolTip("Clear Display (R)")
+        
+        # MEASURE Button
+        self.Measure_Toggle_Button = ResponsiveStyledButton("MEASURE", "measure")
+        self.Measure_Toggle_Button.setToolTip("Toggle Measurements (M)")
+        
+        # AUTO Button
+        self.Auto_Toggle_Button = ResponsiveStyledButton("AUTO", "auto")
+        self.Auto_Toggle_Button.setToolTip("Auto Setup (A)")
+        
+        # DEFAULT Button
+        self.Default_Toggle_Button = ResponsiveStyledButton("DEFAULT", "default")
+        self.Default_Toggle_Button.setToolTip("Default Settings (D)")
+        
+        # UNDO Button
+        self.Undo_Toggle_Button = ResponsiveStyledButton("UNDO", "undo")
+        self.Undo_Toggle_Button.setToolTip("Undo Last Action (U)")
+        
+        # Add buttons to layout
+        self.controlHorizontalLayout.addWidget(self.Stop_Run_Toggle_Button)
+        self.controlHorizontalLayout.addWidget(self.Clear_Toggle_Button)
+        self.controlHorizontalLayout.addWidget(self.Measure_Toggle_Button)
+        self.controlHorizontalLayout.addWidget(self.Auto_Toggle_Button)
+        self.controlHorizontalLayout.addWidget(self.Default_Toggle_Button)
+        self.controlHorizontalLayout.addWidget(self.Undo_Toggle_Button)
         
     def create_menu_bar(self):
         """Create menu bar and actions"""
@@ -1126,18 +1564,39 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         
     def update_voltage_label(self, value=None):
         """Update the voltage division value label when dial or spinbox is changed"""
-        # Calculate actual value using existing formula
-        voltage_div_base = self.voltagadivisondial.value() / 100.0 * 10.0  # Scale 0-100 to 0-10V base range
-        voltage_div_range = self.voltageDivisionSpinBox.value()  # Range multiplier (0 = volts, 1 = millivolts)
-        
-        if voltage_div_range == 0:
-            # Volts range
-            actual_voltage_div = voltage_div_base
-            formatted_value = f"{actual_voltage_div:.1f}V"
+        # Use the new discrete voltage system
+        if hasattr(self, 'voltage_steps') and hasattr(self, 'voltage_range_multipliers'):
+            # Convert knob value (0-100) to discrete step index (0-9)
+            step_index = int((self.voltagadivisondial.value() / 100.0) * (len(self.voltage_steps) - 1))
+            step_index = max(0, min(step_index, len(self.voltage_steps) - 1))
+            
+            # Get range multiplier from spinbox (0-4 for 0.1x to 1000x)
+            range_index = self.voltageDivisionSpinBox.value()
+            range_index = max(0, min(range_index, len(self.voltage_range_multipliers) - 1))
+            
+            # Calculate actual voltage division using discrete steps and range multiplier
+            voltage_step = self.voltage_steps[step_index]
+            range_multiplier = self.voltage_range_multipliers[range_index]
+            actual_voltage_div = voltage_step * range_multiplier
+            
+            # Format the display value
+            if actual_voltage_div >= 1000:
+                formatted_value = f"{actual_voltage_div/1000:.1f}kV"
+            elif actual_voltage_div >= 1:
+                formatted_value = f"{actual_voltage_div:.1f}V"
+            else:
+                formatted_value = f"{actual_voltage_div*1000:.0f}mV"
         else:
-            # Millivolts range
-            actual_voltage_div = voltage_div_base * 1000.0  # Convert to mV
-            formatted_value = f"{actual_voltage_div:.0f}mV"
+            # Fallback to old system
+            voltage_div_base = self.voltagadivisondial.value() / 100.0 * 10.0
+            voltage_div_range = self.voltageDivisionSpinBox.value()
+            
+            if voltage_div_range == 0:
+                actual_voltage_div = voltage_div_base
+                formatted_value = f"{actual_voltage_div:.1f}V"
+            else:
+                actual_voltage_div = voltage_div_base * 1000.0
+                formatted_value = f"{actual_voltage_div:.0f}mV"
         
         self.voltageValueLabel.setText(formatted_value)
     
@@ -1175,7 +1634,7 @@ class MainWindow(ResponsiveVirtualOscilloscope):
             self.Clear_Toggle_Button.clicked.connect(self.clearDisplay)
         
         if hasattr(self, 'Measure_Toggle_Button'):
-            self.Measure_Toggle_Button.clicked.connect(self.toggleMeasurements)
+            self.Measure_Toggle_Button.clicked.connect(self.toggleMeasure)
         
         if hasattr(self, 'Auto_Toggle_Button'):
             self.Auto_Toggle_Button.clicked.connect(self.autoSetup)
@@ -1186,30 +1645,65 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         if hasattr(self, 'Undo_Toggle_Button'):
             self.Undo_Toggle_Button.clicked.connect(self.undoLastAction)
         
-        if hasattr(self, 'Config_Toggle_Button'):
-            self.Config_Toggle_Button.clicked.connect(self.openConfiguration)
+        # Setup keyboard shortcuts for control panel buttons
+        self.setup_control_button_shortcuts()
+    
+    def setup_control_button_shortcuts(self):
+        """Setup keyboard shortcuts for control panel buttons to match existing oscilloscope behavior"""
+        from PyQt5.QtWidgets import QShortcut
+        from PyQt5.QtGui import QKeySequence
+        
+        # S - Run/Stop (trigger button click to maintain state consistency)
+        if hasattr(self, 'Stop_Run_Toggle_Button'):
+            self.control_run_stop_shortcut = QShortcut(QKeySequence("S"), self)
+            self.control_run_stop_shortcut.activated.connect(self.Stop_Run_Toggle_Button.click)
+        
+        # R - Clear
+        if hasattr(self, 'Clear_Toggle_Button'):
+            self.control_clear_shortcut = QShortcut(QKeySequence("R"), self)
+            self.control_clear_shortcut.activated.connect(self.Clear_Toggle_Button.click)
+        
+        # M - Measure
+        if hasattr(self, 'Measure_Toggle_Button'):
+            self.control_measure_shortcut = QShortcut(QKeySequence("M"), self)
+            self.control_measure_shortcut.activated.connect(self.Measure_Toggle_Button.click)
+        
+        # A - Auto
+        if hasattr(self, 'Auto_Toggle_Button'):
+            self.control_auto_shortcut = QShortcut(QKeySequence("A"), self)
+            self.control_auto_shortcut.activated.connect(self.Auto_Toggle_Button.click)
+        
+        # D - Default
+        if hasattr(self, 'Default_Toggle_Button'):
+            self.control_default_shortcut = QShortcut(QKeySequence("D"), self)
+            self.control_default_shortcut.activated.connect(self.Default_Toggle_Button.click)
+        
+        # U - Undo
+        if hasattr(self, 'Undo_Toggle_Button'):
+            self.control_undo_shortcut = QShortcut(QKeySequence("U"), self)
+            self.control_undo_shortcut.activated.connect(self.Undo_Toggle_Button.click)
     
     def connect_channel_controls(self):
-        """Connect channel toggle buttons and controls"""
-        # Connect channel toggle buttons
+        """Connect channel toggle buttons and controls - matching existing implementation"""
+        # Connect channel toggle buttons - matching existing channel button behavior
         for i in range(4):
             button_name = f"CH{i+1}_Toggle_Button"
             if hasattr(self, button_name):
                 button = getattr(self, button_name)
-                button.clicked.connect(lambda checked, ch=i: self.toggleChannel(ch))
+                button.toggled.connect(lambda checked, ch=i: self.onChannelToggleButtonChanged(ch, checked))
         
-        # Connect channel X/Y dials
+        # Connect channel X/Y position dials - matching existing X/Y position dial behavior
         for i in range(4):
             x_dial_name = f"CH{i+1}_X"
             y_dial_name = f"CH{i+1}_Y"
             
             if hasattr(self, x_dial_name):
                 x_dial = getattr(self, x_dial_name)
-                x_dial.valueChanged.connect(lambda value, ch=i: self.setChannelXPosition(ch, value))
+                x_dial.valueChanged.connect(lambda value, ch=i: self.onChannelXPosChanged(ch, value))
             
             if hasattr(self, y_dial_name):
                 y_dial = getattr(self, y_dial_name)
-                y_dial.valueChanged.connect(lambda value, ch=i: self.setChannelYPosition(ch, value))
+                y_dial.valueChanged.connect(lambda value, ch=i: self.onChannelYPosChanged(ch, value))
     
     def connect_timebase_controls(self):
         """Connect timebase and voltage division controls"""
@@ -1253,15 +1747,12 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         if hasattr(self, 'mode_dropdown'):
             self.mode_dropdown.currentTextChanged.connect(self.onModeDropdownChanged)
         
-        # Connect target dropdown
-        if hasattr(self, 'target_dropdown'):
-            self.target_dropdown.currentTextChanged.connect(self.onTargetDropdownChanged)
         
         # Connect action dropdown
         if hasattr(self, 'action_dropdown'):
             self.action_dropdown.currentTextChanged.connect(self.onActionDropdownChanged)
         
-        # Connect cursor toggle radio buttons
+        # Connect cursor toggle checkboxes - matching existing triangle cursor behavior
         cursor_buttons = ['X1', 'X2', 'FFT_X', 'Y1', 'Y2', 'FFT_Y']
         for button_name in cursor_buttons:
             if hasattr(self, button_name):
@@ -1269,41 +1760,68 @@ class MainWindow(ResponsiveVirtualOscilloscope):
                 button.toggled.connect(lambda checked, name=button_name: self.onCursorToggleChanged(name, checked))
     
     def connect_fft_math_controls(self):
-        """Connect FFT and Math controls"""
-        # Connect FFT controls
+        """Connect FFT and Math controls - matching existing FFT panel behavior"""
+        # Connect FFT controls - matching existing implementation
         if hasattr(self, 'FFT_Toggle'):
-            self.FFT_Toggle.clicked.connect(self.toggleFFT)
+            self.FFT_Toggle.clicked.connect(self.onFFTToggle)
         
         if hasattr(self, 'Channel_Selection'):
             self.Channel_Selection.currentTextChanged.connect(self.onFFTChannelChanged)
         
         if hasattr(self, 'Mode_Selection'):
-            self.Mode_Selection.currentTextChanged.connect(self.onFFTModeChanged)
+            self.Mode_Selection.currentTextChanged.connect(self.onFFTWindowChanged)
         
         if hasattr(self, 'Scaling_Selection'):
-            self.Scaling_Selection.currentTextChanged.connect(self.onFFTScalingChanged)
+            self.Scaling_Selection.currentTextChanged.connect(self.onFFTScaleChanged)
         
-        # Connect Math controls
+        # Connect Math controls - matching existing implementation
         if hasattr(self, 'mathFunctionButton'):
-            self.mathFunctionButton.clicked.connect(self.toggleMath)
+            self.mathFunctionButton.clicked.connect(self.onMathToggle)
         
         if hasattr(self, 'Operation_Selection'):
-            self.Operation_Selection.currentTextChanged.connect(self.onMathOperationChanged)
+            self.Operation_Selection.currentTextChanged.connect(self.onOperationChanged)
         
         if hasattr(self, 'Channel_Source1'):
-            self.Channel_Source1.currentTextChanged.connect(self.onMathSource1Changed)
+            self.Channel_Source1.currentTextChanged.connect(self.onSource1Changed)
         
         if hasattr(self, 'Channel_Source2'):
-            self.Channel_Source2.currentTextChanged.connect(self.onMathSource2Changed)
+            self.Channel_Source2.currentTextChanged.connect(self.onSource2Changed)
     
     # Backend connection methods - these will call the existing backend methods
     def toggleRunStop(self):
-        """Toggle run/stop state"""
-        if hasattr(self, 'is_running'):
-            self.is_running = not self.is_running
-            if hasattr(self, 'Stop_Run_Toggle_Button'):
-                self.Stop_Run_Toggle_Button.setText("RUN" if not self.is_running else "STOP")
-            print(f"🔄 Run/Stop toggled: {'Running' if self.is_running else 'Stopped'}")
+        """Toggle run/stop state - matches existing oscilloscope behavior"""
+        # Get the current button state
+        is_checked = self.Stop_Run_Toggle_Button.isChecked()
+        print(f"🔴 RUN/STOP: Control panel button toggled - checked={is_checked}")
+
+        if is_checked:
+            # --- RESUME ---
+            self.Stop_Run_Toggle_Button.setText("STOP")
+            self.is_running = True
+            print(f"🟢 RESUMING PLOTTING & DATA ACQUISITION...")
+            
+            # Resume display plotting
+            if hasattr(self, 'scope_display'):
+                if hasattr(self.scope_display, 'startAcquisition'):
+                    self.scope_display.startAcquisition()
+                elif hasattr(self.scope_display, 'is_paused'):
+                    self.scope_display.is_paused = False
+                    if hasattr(self.scope_display, 'timer') and not self.scope_display.timer.isActive():
+                        self.scope_display.timer.start()
+        else:
+            # --- PAUSE ---
+            self.Stop_Run_Toggle_Button.setText("RUN")
+            self.is_running = False
+            print(f"🔴 PAUSING PLOTTING & DATA ACQUISITION...")
+            
+            # Pause display plotting
+            if hasattr(self, 'scope_display'):
+                if hasattr(self.scope_display, 'stopAcquisition'):
+                    self.scope_display.stopAcquisition()
+                elif hasattr(self.scope_display, 'is_paused'):
+                    self.scope_display.is_paused = True
+                    if hasattr(self.scope_display, 'timer') and self.scope_display.timer.isActive():
+                        self.scope_display.timer.stop()
     
     def clearDisplay(self):
         """Clear the display"""
@@ -1339,25 +1857,40 @@ class MainWindow(ResponsiveVirtualOscilloscope):
             super().openConfigurationDialog()
         print("⚙️ Configuration dialog opened")
     
-    def toggleChannel(self, channel_idx):
-        """Toggle channel on/off"""
-        if hasattr(self, 'channel_enabled') and channel_idx < len(self.channel_enabled):
-            self.channel_enabled[channel_idx] = not self.channel_enabled[channel_idx]
-            if hasattr(self, 'scope_display'):
-                self.scope_display.setChannelEnabled(channel_idx, self.channel_enabled[channel_idx])
-            print(f"📡 CH{channel_idx+1} {'enabled' if self.channel_enabled[channel_idx] else 'disabled'}")
+    def onChannelToggleButtonChanged(self, channel_idx, checked):
+        """Handle channel toggle button changes - matching existing implementation"""
+        print(f"🔘 CHANNEL BUTTON: CH{channel_idx+1} toggle button changed to {'ON' if checked else 'OFF'}")
+
+        # Update display channel enabled state
+        if hasattr(self, 'scope_display'):
+            self.scope_display.setChannelEnabled(channel_idx, checked)
+
+        # Synchronize with corner controls (the channel buttons in the display corner)
+        if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'corner_controls'):
+            self.scope_display.corner_controls['channel_toggles'][channel_idx] = checked
+            print(f"🔘 CORNER CONTROL: CH{channel_idx+1} corner control synchronized to {'ON' if checked else 'OFF'}")
+
+        # Update terminal display to reflect channel state
+        self.updateTerminalDisplay()
     
-    def setChannelXPosition(self, channel_idx, value):
-        """Set channel X position"""
-        if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'set_channel_position'):
-            self.backend_manager.set_channel_position(channel_idx, xpos=value/100.0)
-        print(f"📡 CH{channel_idx+1} X position: {value}")
+    def onChannelXPosChanged(self, channel_idx, value):
+        """Handle X POS knob change for a specific channel - matching existing implementation"""
+        # Map knob value (-50 to +50) to -2 to +2 divisions (matching existing formula)
+        x_offset = (value / 25) * 2.0
+        if hasattr(self, 'scope_display'):
+            self.scope_display.setChannelXPosition(channel_idx, x_offset)
+            self.scope_display.update()
+        print(f"📡 CH{channel_idx+1} X position: {value} -> {x_offset:.2f} divisions")
     
-    def setChannelYPosition(self, channel_idx, value):
-        """Set channel Y position"""
-        if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'set_channel_position'):
-            self.backend_manager.set_channel_position(channel_idx, ypos=value/100.0)
-        print(f"📡 CH{channel_idx+1} Y position: {value}")
+    def onChannelYPosChanged(self, channel_idx, value):
+        """Handle Y POS knob change for a specific channel with improved scaling"""
+        # Map knob value (-100 to +100) to a more reasonable range to prevent extreme stretching
+        # Use a smaller range to prevent channels from becoming too stretched
+        y_offset = (value / 100.0) * 1.0  # Map to -1 to +1 divisions instead of -2 to +2
+        if hasattr(self, 'scope_display'):
+            self.scope_display.setChannelYPosition(channel_idx, y_offset)
+            self.scope_display.update()
+        print(f"📡 CH{channel_idx+1} Y position: {value} -> {y_offset:.2f} divisions (improved scaling)")
     
     def onTimebaseChanged(self, value=None):
         """Handle timebase changes"""
@@ -1395,27 +1928,35 @@ class MainWindow(ResponsiveVirtualOscilloscope):
     def onVoltageDivisionChanged(self, value=None):
         """Handle voltage division changes"""
         if hasattr(self, 'voltagadivisondial') and hasattr(self, 'voltageDivisionSpinBox'):
-            # Calculate actual voltage division using existing formula
-            voltage_div_base = self.voltagadivisondial.value() / 100.0 * 10.0  # Scale 0-100 to 0-10V base range
-            voltage_div_range = self.voltageDivisionSpinBox.value()  # Range multiplier (0 = volts, 1 = millivolts)
-            
-            if voltage_div_range == 0:
-                # Volts range
-                actual_voltage_div = voltage_div_base
+            # Use the new discrete voltage system
+            if hasattr(self, 'voltage_steps') and hasattr(self, 'voltage_range_multipliers'):
+                # Convert knob value (0-100) to discrete step index (0-9)
+                step_index = int((self.voltagadivisondial.value() / 100.0) * (len(self.voltage_steps) - 1))
+                step_index = max(0, min(step_index, len(self.voltage_steps) - 1))
+                
+                # Get range multiplier from spinbox (0-4 for 0.1x to 1000x)
+                range_index = self.voltageDivisionSpinBox.value()
+                range_index = max(0, min(range_index, len(self.voltage_range_multipliers) - 1))
+                
+                # Calculate actual voltage division using discrete steps and range multiplier
+                voltage_step = self.voltage_steps[step_index]
+                range_multiplier = self.voltage_range_multipliers[range_index]
+                actual_voltage_div = voltage_step * range_multiplier
+                
+                print(f"🔧 VOLTAGE: Knob={self.voltagadivisondial.value()}, Step={voltage_step}V, Range={range_multiplier}x, Final={actual_voltage_div:.3f}V/div")
             else:
-                # Millivolts range
-                actual_voltage_div = voltage_div_base * 1000.0  # Convert to mV
+                # Fallback to old system if new system not available
+                voltage_div_base = self.voltagadivisondial.value() / 100.0 * 10.0
+                voltage_div_range = self.voltageDivisionSpinBox.value()
+                
+                if voltage_div_range == 0:
+                    actual_voltage_div = voltage_div_base
+                else:
+                    actual_voltage_div = voltage_div_base * 1000.0
+                
+                print(f"🔧 VOLTAGE: Using fallback system - {actual_voltage_div:.3f}V/div")
             
-            # Find closest voltage division index
-            voltage_divisions = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0]
-            
-            min_diff = abs(voltage_divisions[0] - actual_voltage_div)
-            closest_index = 0
-            for i, vd in enumerate(voltage_divisions):
-                diff = abs(vd - actual_voltage_div)
-                if diff < min_diff:
-                    min_diff = diff
-                    closest_index = i
+            # No need to find closest index with discrete system
             
             # Apply to all enabled channels and update scope display
             channels_updated = []
@@ -1426,9 +1967,7 @@ class MainWindow(ResponsiveVirtualOscilloscope):
                     ch < len(self.scope_display.channel_enabled) and
                     self.scope_display.channel_enabled[ch]):
                     
-                    # Update backend voltage division
-                    if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'set_channel_vdiv'):
-                        self.backend_manager.set_channel_vdiv(ch, closest_index)
+                    # Backend voltage division handled by discrete system
                     
                     # CRITICAL: Update scope display voltage scale for Y-axis labels
                     if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'setVoltageDiv'):
@@ -1441,7 +1980,20 @@ class MainWindow(ResponsiveVirtualOscilloscope):
             else:
                 print("🔧 VOLTAGE: No enabled channels found - voltage division not applied")
             
-            print(f"⚡ Voltage division changed: {actual_voltage_div:.3f}V (index: {closest_index})")
+            print(f"⚡ Voltage division changed: {actual_voltage_div:.3f}V/div")
+    
+    def update_voltage_display_label(self, actual_voltage_div):
+        """Update the voltage display label with the actual voltage division value"""
+        if hasattr(self, 'voltageValueLabel'):
+            # Format the display value
+            if actual_voltage_div >= 1000:
+                formatted_value = f"{actual_voltage_div/1000:.1f}kV"
+            elif actual_voltage_div >= 1:
+                formatted_value = f"{actual_voltage_div:.1f}V"
+            else:
+                formatted_value = f"{actual_voltage_div*1000:.0f}mV"
+            
+            self.voltageValueLabel.setText(formatted_value)
     
     def getSelectedChannelIndex(self):
         """Get the currently selected channel index (0-3), returns -1 if None selected - matching existing implementation"""
@@ -1570,18 +2122,6 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.control_mode = mode_text.lower().replace(" ", "_")
         print(f"🎯 CONSOLE A: Mode changed to: {mode_text}")
 
-        # Update target dropdown based on mode
-        if self.control_mode == "none":
-            # None mode - no target needed
-            self.target_dropdown.clear()
-            self.target_dropdown.addItems(["No Target"])
-            self.target_dropdown.setEnabled(False)
-        elif self.control_mode.startswith("cursor_"):
-            # Triangle cursor modes don't need target channel selection
-            self.target_dropdown.clear()
-            self.target_dropdown.addItems(["Triangle Cursors"])
-            self.target_dropdown.setEnabled(False)  # Disable since not needed
-
         self.updateKnobValueDisplay()
 
         # When selecting a triangle cursor mode, ensure the cursor is visible
@@ -1589,28 +2129,12 @@ class MainWindow(ResponsiveVirtualOscilloscope):
             cursor_type = self.control_mode.replace("cursor_", "").upper()
             self.ensureTriangleCursorVisible(cursor_type)
     
-    def onTargetDropdownChanged(self, target_text):
-        """Handle SCP target dropdown changes - matching existing implementation"""
-        # Load saved position for this target if available
-        mode_text = self.mode_dropdown.currentText()
-        if hasattr(self, 'saved_positions') and target_text in self.saved_positions:
-            if mode_text in self.saved_positions[target_text]:
-                saved_value = self.saved_positions[target_text][mode_text]
-                # Use setValue() method for BipolarControlWidget compatibility
-                if hasattr(self.control_knob_widget, 'setValue'):
-                    self.control_knob_widget.setValue(saved_value)
-                else:
-                    self.control_knob_widget.setValue(saved_value)
-        
-        self.updateKnobValueDisplay()
-        print(f"🎯 CONSOLE A: Target changed to: {target_text}")
     
     def onActionDropdownChanged(self, action_text):
         """Handle SCP action dropdown changes with cursor system integration - matching existing implementation"""
         if action_text == "Save":
             # Save current control knob position
             mode_text = self.mode_dropdown.currentText()
-            target_text = self.target_dropdown.currentText()
             # Use getValue() method for BipolarControlWidget compatibility
             if hasattr(self.control_knob_widget, 'getValue'):
                 current_value = self.control_knob_widget.getValue()
@@ -1618,14 +2142,14 @@ class MainWindow(ResponsiveVirtualOscilloscope):
                 current_value = self.control_knob_widget.value()
             
             if hasattr(self, 'saved_positions'):
-                if target_text not in self.saved_positions:
-                    self.saved_positions[target_text] = {}
-                self.saved_positions[target_text][mode_text] = current_value
+                if mode_text not in self.saved_positions:
+                    self.saved_positions[mode_text] = {}
+                self.saved_positions[mode_text] = current_value
             
             # Save cursor configuration in display
             if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'saveCursorConfiguration'):
                 self.scope_display.saveCursorConfiguration()
-            print(f"🎯 CONSOLE A: Saved cursor configuration for {target_text} - {mode_text}")
+            print(f"🎯 CONSOLE A: Saved cursor configuration for {mode_text}")
             
         elif action_text == "Reset":
             # Reset control knob to center position
@@ -1801,59 +2325,248 @@ RUN:      {run_state}"""
         print(f"📏 Cursor selection: {selection}")
     
     def onCursorToggleChanged(self, cursor_name, checked):
-        """Handle cursor toggle changes"""
-        if checked:
-            print(f"📏 Cursor {cursor_name} enabled")
+        """Handle cursor toggle changes - matching existing triangle cursor behavior"""
+        # Update cursor state
+        self.cursor_states[cursor_name] = checked
+        
+        # Handle cursor visibility in the display - matching existing implementation
+        if hasattr(self, 'scope_display'):
+            # Use the existing triangle cursor system if available
+            if hasattr(self.scope_display, 'cursors') and cursor_name in self.scope_display.cursors:
+                cursor = self.scope_display.cursors[cursor_name]
+                cursor.setVisible(checked)
+                print(f"🎯 CURSOR: {cursor_name} {'enabled' if checked else 'disabled'} in display")
+            else:
+                # Fallback to general cursor visibility system
+                if hasattr(self.scope_display, 'setCursorVisibility'):
+                    # Map cursor names to channel indices (X1, X2, Y1, Y2 use channel 0, FFT cursors use -1)
+                    channel_idx = 0 if cursor_name in ['X1', 'X2', 'Y1', 'Y2'] else -1
+                    self.scope_display.setCursorVisibility(channel_idx, cursor_name.lower(), checked)
+                    print(f"🎯 CURSOR: {cursor_name} {'enabled' if checked else 'disabled'} via setCursorVisibility")
+                else:
+                    print(f"🎯 CURSOR: {cursor_name} {'enabled' if checked else 'disabled'} - display methods not available")
+        
+        print(f"🎯 CURSOR: {cursor_name} {'enabled' if checked else 'disabled'}")
     
-    def toggleFFT(self):
-        """Toggle FFT display"""
-        print("📊 FFT toggled")
+    def onFFTToggle(self):
+        """Handle FFT panel ON/OFF toggle - matching existing implementation"""
+        self.fft_enabled = not self.fft_enabled
+        if self.fft_enabled:
+            self.FFT_Toggle.setText("ON")
+            print("🔍 FFT: Panel turned ON")
+
+            # Show the FFT window
+            if hasattr(self, 'scope_display'):
+                self.scope_display.showFFTWindow()
+
+                # Start FFT calculations immediately
+                self.triggerFFTCalculation()
+        else:
+            self.FFT_Toggle.setText("OFF")
+            print("🔍 FFT: Panel turned OFF")
+
+            # Hide the FFT window
+            if hasattr(self, 'scope_display'):
+                self.scope_display.hideFFTWindow()
     
     def onFFTChannelChanged(self, channel_text):
-        """Handle FFT channel changes"""
-        print(f"📊 FFT channel: {channel_text}")
+        """Handle FFT channel dropdown change - matching existing implementation"""
+        print(f"🔍 FFT: Channel changed to {channel_text}")
+        if self.fft_enabled:
+            self.triggerFFTCalculation()
     
-    def onFFTModeChanged(self, mode_text):
-        """Handle FFT mode changes"""
-        print(f"📊 FFT mode: {mode_text}")
+    def onFFTWindowChanged(self, window_text):
+        """Handle FFT window dropdown change - matching existing implementation"""
+        print(f"🔍 FFT: Window changed to {window_text}")
+        if self.fft_enabled:
+            self.triggerFFTCalculation()
     
-    def onFFTScalingChanged(self, scaling_text):
-        """Handle FFT scaling changes"""
-        print(f"📊 FFT scaling: {scaling_text}")
+    def onFFTScaleChanged(self, scale_text):
+        """Handle FFT scale dropdown change - matching existing implementation"""
+        print(f"🔍 FFT: Scale changed to {scale_text}")
+        if self.fft_enabled:
+            self.triggerFFTCalculation()
     
-    def toggleMath(self):
-        """Toggle Math channel"""
-        if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'set_math_enabled'):
-            # Toggle math enabled state
-            current_state = getattr(self.backend_manager, 'math_enabled', False)
-            self.backend_manager.set_math_enabled(not current_state)
-        print("🧮 Math channel toggled")
+    def triggerFFTCalculation(self):
+        """Trigger FFT calculation with current settings - matching existing implementation"""
+        if not self.fft_enabled or not hasattr(self, 'scope_display'):
+            return
+
+        # Get current settings
+        channel = self.Channel_Selection.currentText() if hasattr(self, 'Channel_Selection') else "None"
+        window = self.Mode_Selection.currentText() if hasattr(self, 'Mode_Selection') else "Window"
+
+        # Convert channel name to index (matching existing logic)
+        channel_idx = 0
+        if channel == "CH1":
+            channel_idx = 0
+        elif channel == "CH2":
+            channel_idx = 1
+        elif channel == "CH3":
+            channel_idx = 2
+        elif channel == "CH4":
+            channel_idx = 3
+        else:
+            # If "None" or invalid channel selected, don't calculate FFT
+            print(f"🔍 FFT: No valid channel selected ({channel}) - skipping FFT calculation")
+            return
+
+        print(f"🔍 FFT: Calculating for {channel} (index {channel_idx}) with {window} window")
+
+        # Use the FFT calculation method that automatically gets data from the channel
+        if hasattr(self.scope_display, 'calculateAndDisplayFFT'):
+            self.scope_display.calculateAndDisplayFFT(window=window.lower(), channel_idx=channel_idx)
+        else:
+            print("🔍 FFT: calculateAndDisplayFFT method not available in scope_display")
     
-    def onMathOperationChanged(self, operation):
-        """Handle Math operation changes"""
-        if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'set_math_enabled'):
-            self.backend_manager.set_math_enabled(True, operation=operation)
-        print(f"🧮 Math operation: {operation}")
-    
-    def onMathSource1Changed(self, source_text):
-        """Handle Math source 1 changes"""
-        try:
-            source_idx = int(source_text.replace('CH', '')) - 1
+    def onMathToggle(self):
+        """Handle math panel ON/OFF toggle - matching existing implementation"""
+        self.math_enabled = not self.math_enabled
+        if self.math_enabled:
+            self.mathFunctionButton.setText("ON")
+            print("🧮 MATH: Panel turned ON")
+            # Calculate math result when enabled
+            self.math_update_needed = True
+            self.calculateMathResult()
+        else:
+            self.mathFunctionButton.setText("OFF")
+            print("🧮 MATH: Panel turned OFF")
+            # Disable math in backend
             if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'set_math_enabled'):
-                self.backend_manager.set_math_enabled(True, source1=source_idx)
-            print(f"🧮 Math source 1: {source_text}")
-        except:
-            pass
+                self.backend_manager.set_math_enabled(enabled=False)
+                print("🧮 MATH: Backend math disabled")
+            # Clear math result when disabled
+            self.math_result_data = []
+            # Disable math channel display (check if methods exist for compatibility)
+            if hasattr(self, 'scope_display'):
+                if hasattr(self.scope_display, 'enableMathChannel'):
+                    self.scope_display.enableMathChannel(False)
+                if hasattr(self.scope_display, 'clearMathChannel'):
+                    self.scope_display.clearMathChannel()
+
+        # Update terminal display to reflect Math state
+        self.updateTerminalDisplay()
     
-    def onMathSource2Changed(self, source_text):
-        """Handle Math source 2 changes"""
+    def onOperationChanged(self, operation):
+        """Handle operation dropdown change - matching existing implementation"""
+        self.math_operation = operation
+        self.math_update_needed = True
+        print(f"🧮 MATH: Operation changed to: {operation}")
+
+        # Trigger math calculation if math panel is enabled
+        if self.math_enabled:
+            self.calculateMathResult()
+    
+    def onSource1Changed(self, source):
+        """Handle source 1 dropdown change - matching existing implementation"""
+        self.math_source1 = source
+        self.math_update_needed = True
+        print(f"🧮 MATH: Source 1 changed to: {source}")
+
+        # Trigger math calculation if math panel is enabled
+        if self.math_enabled:
+            self.calculateMathResult()
+    
+    def onSource2Changed(self, source):
+        """Handle source 2 dropdown change - matching existing implementation"""
+        self.math_source2 = source
+        self.math_update_needed = True
+        print(f"🧮 MATH: Source 2 changed to: {source}")
+
+        # Trigger math calculation if math panel is enabled
+        if self.math_enabled:
+            self.calculateMathResult()
+    
+    def calculateMathResult(self):
+        """Calculate math operation result between selected channels - matching existing implementation"""
         try:
-            source_idx = int(source_text.replace('CH', '')) - 1
+            if not self.math_enabled or not self.math_update_needed:
+                return
+
+            # Get channel indices from source names (matching existing logic)
+            source1_idx = int(self.math_source1.split()[-1]) - 1  # "Channel 1" -> 0
+            source2_idx = int(self.math_source2.split()[-1]) - 1  # "Channel 2" -> 1
+
+            # Validate channel indices
+            if not (0 <= source1_idx < 4 and 0 <= source2_idx < 4):
+                print("Invalid channel indices for math operation")
+                return
+
+            # Configure backend math settings
             if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'set_math_enabled'):
-                self.backend_manager.set_math_enabled(True, source2=source_idx)
-            print(f"🧮 Math source 2: {source_text}")
-        except:
-            pass
+                self.backend_manager.set_math_enabled(
+                    enabled=True,
+                    operation=self.math_operation,
+                    source1=source1_idx,
+                    source2=source2_idx
+                )
+                print(f"🧮 MATH: Configured backend - operation={self.math_operation}, source1=CH{source1_idx+1}, source2=CH{source2_idx+1}")
+
+                # Trigger backend math calculation
+                if hasattr(self.backend_manager, 'update_math'):
+                    self.backend_manager.update_math()
+                    print("🧮 MATH: Backend calculation triggered")
+
+                # Get math result from backend display data
+                if hasattr(self.backend_manager, 'get_display_data'):
+                    display_data = self.backend_manager.get_display_data()
+                    if 'channels' in display_data and 'math' in display_data['channels']:
+                        math_channel_data = display_data['channels']['math']
+                        if 'voltage_data' in math_channel_data and 'time_data' in math_channel_data:
+                            # Convert to the format expected by the display
+                            voltage_data = math_channel_data['voltage_data']
+                            time_data = math_channel_data['time_data']
+                            
+                            # Store math result data
+                            self.math_result_data = {
+                                'voltage_data': voltage_data,
+                                'time_data': time_data
+                            }
+                            
+                            # Update math channel display
+                            self.updateMathChannelDisplay()
+                            print("🧮 MATH: Math result calculated and displayed")
+                        else:
+                            print("🧮 MATH: Math channel data format not recognized")
+                    else:
+                        print("🧮 MATH: No math channel data in backend display data")
+                else:
+                    print("🧮 MATH: Backend get_display_data method not available")
+            else:
+                print("🧮 MATH: Backend math manager not available")
+
+            # Mark update as completed
+            self.math_update_needed = False
+
+        except Exception as e:
+            print(f"🧮 MATH: Error calculating math result: {e}")
+    
+    def updateMathChannelDisplay(self):
+        """Update math channel display with calculated result - matching existing implementation"""
+        try:
+            if not self.math_result_data or not hasattr(self, 'scope_display'):
+                return
+
+            # Enable math channel in display
+            if hasattr(self.scope_display, 'enableMathChannel'):
+                self.scope_display.enableMathChannel(True)
+                print("🧮 MATH: Math channel enabled in display")
+
+            # Update math channel data in display
+            if hasattr(self.scope_display, 'setMathChannelData'):
+                self.scope_display.setMathChannelData(
+                    self.math_result_data['voltage_data'],
+                    self.math_result_data['time_data']
+                )
+                print("🧮 MATH: Math channel data updated in display")
+            else:
+                print("🧮 MATH: setMathChannelData method not available in scope_display")
+
+            # Force display update
+            self.scope_display.update()
+
+        except Exception as e:
+            print(f"🧮 MATH: Error updating math channel display: {e}")
 
 
 def main():

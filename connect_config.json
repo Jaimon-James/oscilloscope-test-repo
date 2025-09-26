@@ -4,7 +4,7 @@
             "source_type": "File",
             "com_port": "COM3",
             "file_path": "C:/Users/Administrator/Desktop/oscilloscope-jaimon/Oscilloscope/Main Oscilloscope/OscilloscopeProject V.1/bin files/square_wave.bin",
-            "sampling_rate": "8000",
+            "sampling_rate": "9000",
             "bit_depth": "int32",
             "data_format": "2's Complement",
             "endianness": "Little Endian",
@@ -47,7 +47,7 @@
     },
     "backend_status": {
         "is_active": true,
-        "last_activation": 1758689803.2915282,
+        "last_activation": 1758866144.4792693,
         "activation_source": "configuration_dialog"
     }
 }

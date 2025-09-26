@@ -215,8 +215,14 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         # Time/Voltage division settings with range multipliers
         self.time_div_base = 1.0  # Base time division value (ms)
         self.time_div_range = 0  # Range multiplier exponent (-2 to +2, where 0 = x1, +1 = x10, -1 = x0.1)
-        self.voltage_div_base = 1.0  # Base voltage division value (V)
-        self.voltage_div_range = 0  # Range multiplier: 0 = volts, 1 = millivolts
+        
+        # New discrete voltage division system
+        self.voltage_steps = [0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0]  # Discrete voltage steps
+        self.voltage_step_index = 3  # Start at 1.0V (index 3)
+        self.voltage_range_multipliers = [0.1, 1.0, 10.0, 100.0, 1000.0]  # Range multipliers
+        self.voltage_range_index = 1  # Start at 1x multiplier (index 1)
+        self.voltage_div_base = 1.0  # Current voltage division value (V)
+        self.voltage_div_range = 0  # Legacy: Range multiplier: 0 = volts, 1 = millivolts
         
         # Measurement data
         self.current_measurements = {
@@ -947,8 +953,8 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         self.voltage_knob_widget.rangeIncremented.connect(self.onVoltageRangeIncrement)
         self.voltage_knob_widget.rangeDecremented.connect(self.onVoltageRangeDecrement)
         
-        # Initialize scale indicator to match voltage_div_range
-        self.voltage_knob_widget.setDisplayValue(self.voltage_div_range)
+        # Initialize scale indicator to match voltage_range_index
+        self.voltage_knob_widget.setDisplayValue(self.voltage_range_index)
         div_base_layout.addWidget(self.voltage_knob_widget, 0, Qt.AlignCenter)
         
         # Voltage division value display (no box) - moved up 16px
@@ -2398,23 +2404,28 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             self.batchUpdate('terminal', f"Time range decreased (×0.1)")
         
     def onVoltageChanged(self, value):
-        """Handle voltage division change with backend integration"""
+        """Handle voltage division change with new discrete system"""
         # LOOP PREVENTION: Check if we're updating the knob programmatically
         if hasattr(self, '_updating_voltage_knob') and self._updating_voltage_knob:
             print("🔧 VOLTAGE: Skipping onVoltageChanged - programmatic knob update in progress")
             return
 
-        # Calculate actual voltage division with range multiplier
-        if self.voltage_div_range == 0:
-            # Volts range: Scale 0-100 to 0-10V
-            self.voltage_div_base = value / 100.0 * 10.0
-            actual_voltage_div = self.voltage_div_base  # Volts
-        else:
-            # Millivolts range: Scale 0-100 to 0-1000mV, convert to volts for internal use
-            self.voltage_div_base = value / 100.0 * 1000.0  # 0-1000 mV range
-            actual_voltage_div = self.voltage_div_base / 1000.0  # Convert mV to V
+        # Convert knob value (0-100) to discrete step index (0-9)
+        step_index = int((value / 100.0) * (len(self.voltage_steps) - 1))
+        step_index = max(0, min(step_index, len(self.voltage_steps) - 1))
+        
+        # Update voltage step index
+        self.voltage_step_index = step_index
+        
+        # Calculate actual voltage division using discrete steps and range multiplier
+        voltage_step = self.voltage_steps[self.voltage_step_index]
+        range_multiplier = self.voltage_range_multipliers[self.voltage_range_index]
+        actual_voltage_div = voltage_step * range_multiplier
+        
+        # Update voltage_div_base for compatibility
+        self.voltage_div_base = actual_voltage_div
 
-        print(f"🔧 VOLTAGE: Knob changed to {value}, calculated voltage division: {actual_voltage_div:.6f}V")
+        print(f"🔧 VOLTAGE: Knob={value}, Step={voltage_step}V, Range={range_multiplier}x, Final={actual_voltage_div:.3f}V/div")
 
         # Update voltage division for ALL ENABLED/VISIBLE channels, not just trigger-selected channel
         channels_updated = []
@@ -2439,82 +2450,103 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             print("🔧 VOLTAGE: No enabled channels found - voltage division not applied")
             
         
-        # Format and update the value display using backend formatting
-        # Format voltage division with correct units
-        if self.voltage_div_range == 0:
-            # Volts range
-            formatted_voltage_div = f"{actual_voltage_div:.2f}V"
-        else:
-            # Millivolts range - show the mV value
-            formatted_voltage_div = f"{self.voltage_div_base:.0f}mV"
-        
-        self.voltage_value_label.setText(f"Volt div.: {formatted_voltage_div}")
+        # Update voltage display using new formatting system
+        self.updateVoltageDisplay()
         
         # Batch this update - show which channels were affected
         if channels_updated:
             channels_str = ", ".join([f"CH{ch}" for ch in channels_updated])
-            self.batchUpdate('terminal', f"{channels_str} voltage division: {formatted_voltage_div}")
+            self.batchUpdate('terminal', f"{channels_str} voltage division: {actual_voltage_div:.3f}V/div")
         else:
-            self.batchUpdate('terminal', f"Voltage division: {formatted_voltage_div} (no enabled channels)")
+            self.batchUpdate('terminal', f"Voltage division: {actual_voltage_div:.3f}V/div (no enabled channels)")
         
         # Force display update to apply new scaling immediately
         self.scope_display.update()
         
     def onVoltageRangeIncrement(self):
         """Handle voltage division range increment (+)"""
-        if self.voltage_div_range < 1:  # Max range 1 (millivolts)
-            # Store current values
-            current_knob_value = self.voltage_knob_widget.getValue()
-            
-            # Increment range (0 = volts, 1 = millivolts)
-            self.voltage_div_range += 1
+        if self.voltage_range_index < len(self.voltage_range_multipliers) - 1:  # Max range index
+            # Increment range multiplier
+            self.voltage_range_index += 1
             
             # Synchronize display value with actual range
-            self.voltage_knob_widget.setDisplayValue(self.voltage_div_range)
+            self.voltage_knob_widget.setDisplayValue(self.voltage_range_index)
             
-            # When switching from V to mV range, maintain similar voltage division
-            # Current voltage division in volts
-            current_voltage_div = current_knob_value / 100.0 * 10.0  # 0-10V
-            # Convert to equivalent mV value (0-1000mV range)
-            equivalent_mv = current_voltage_div * 1000.0
-            # Scale to knob range (0-100)
-            new_knob_value = equivalent_mv / 1000.0 * 100.0
-            if new_knob_value > 100.0:
-                new_knob_value = 100.0  # Cap at maximum
-            self.voltage_knob_widget.setValue(new_knob_value)
+            # Calculate new voltage division with new range multiplier
+            voltage_step = self.voltage_steps[self.voltage_step_index]
+            range_multiplier = self.voltage_range_multipliers[self.voltage_range_index]
+            actual_voltage_div = voltage_step * range_multiplier
+            
+            # Update voltage_div_base for compatibility
+            self.voltage_div_base = actual_voltage_div
+            
+            # Update voltage division for all enabled channels
+            self.updateAllChannelVoltageDivisions(actual_voltage_div)
             
             # Update display and terminal
-            self.onVoltageChanged(new_knob_value)
-            current_channel_idx = self.getSelectedChannelIndex()
-            self.batchUpdate('terminal', f"CH{current_channel_idx + 1} voltage range: millivolts")
+            self.updateVoltageDisplay()
+            self.batchUpdate('terminal', f"Voltage range increased (×{range_multiplier})")
             
     def onVoltageRangeDecrement(self):
         """Handle voltage division range decrement (-)"""
-        if self.voltage_div_range > 0:  # Min range 0 (volts)
-            # Store current values
-            current_knob_value = self.voltage_knob_widget.getValue()
-            
-            # Decrement range (1 = millivolts, 0 = volts)
-            self.voltage_div_range -= 1
+        if self.voltage_range_index > 0:  # Min range index 0
+            # Decrement range multiplier
+            self.voltage_range_index -= 1
             
             # Synchronize display value with actual range
-            self.voltage_knob_widget.setDisplayValue(self.voltage_div_range)
+            self.voltage_knob_widget.setDisplayValue(self.voltage_range_index)
             
-            # When switching from mV to V range, maintain similar voltage division
-            # Current voltage division in millivolts
-            current_voltage_div_mv = current_knob_value / 100.0 * 1000.0  # 0-1000mV
-            # Convert to equivalent V value (0-10V range)
-            equivalent_v = current_voltage_div_mv / 1000.0
-            # Scale to knob range (0-100)
-            new_knob_value = equivalent_v / 10.0 * 100.0
-            if new_knob_value < 1.0:
-                new_knob_value = 1.0  # Set minimum value
-            self.voltage_knob_widget.setValue(new_knob_value)
+            # Calculate new voltage division with new range multiplier
+            voltage_step = self.voltage_steps[self.voltage_step_index]
+            range_multiplier = self.voltage_range_multipliers[self.voltage_range_index]
+            actual_voltage_div = voltage_step * range_multiplier
+            
+            # Update voltage_div_base for compatibility
+            self.voltage_div_base = actual_voltage_div
+            
+            # Update voltage division for all enabled channels
+            self.updateAllChannelVoltageDivisions(actual_voltage_div)
             
             # Update display and terminal
-            self.onVoltageChanged(new_knob_value)
-            current_channel_idx = self.getSelectedChannelIndex()
-            self.batchUpdate('terminal', f"CH{current_channel_idx + 1} voltage range: volts")
+            self.updateVoltageDisplay()
+            self.batchUpdate('terminal', f"Voltage range decreased (×{range_multiplier})")
+    
+    def updateAllChannelVoltageDivisions(self, voltage_div):
+        """Update voltage division for all enabled channels"""
+        channels_updated = []
+        for ch_idx in range(4):
+            # Check if channel is enabled/visible in the display
+            if (hasattr(self, 'scope_display') and
+                hasattr(self.scope_display, 'channel_enabled') and
+                ch_idx < len(self.scope_display.channel_enabled) and
+                self.scope_display.channel_enabled[ch_idx]):
+
+                # Update this channel's voltage division
+                self.channel_voltage_div[ch_idx] = voltage_div
+
+                # Update scope display voltage scale for this channel
+                self.scope_display.setVoltageDiv(ch_idx, voltage_div)
+                channels_updated.append(ch_idx)
+                print(f"🔧 VOLTAGE: Updated CH{ch_idx} voltage division to {voltage_div:.6f}V")
+
+        return channels_updated
+    
+    def updateVoltageDisplay(self):
+        """Update the voltage display label with current values"""
+        voltage_step = self.voltage_steps[self.voltage_step_index]
+        range_multiplier = self.voltage_range_multipliers[self.voltage_range_index]
+        actual_voltage_div = voltage_step * range_multiplier
+        
+        # Format voltage division with appropriate units
+        if actual_voltage_div >= 1.0:
+            formatted_voltage_div = f"{actual_voltage_div:.1f}V"
+        elif actual_voltage_div >= 0.001:
+            formatted_voltage_div = f"{actual_voltage_div*1000:.0f}mV"
+        else:
+            formatted_voltage_div = f"{actual_voltage_div*1000000:.0f}μV"
+        
+        if hasattr(self, 'voltage_value_label'):
+            self.voltage_value_label.setText(f"Volt div.: {formatted_voltage_div}")
             
     def getSelectedChannelIndex(self):
         """Get the currently selected channel index (0-3), returns -1 if None selected"""
@@ -4254,7 +4286,12 @@ the measure button.
         if hasattr(self, 'timebase_knob_widget'):
             self.timebase_knob_widget.setValue(100)
         if hasattr(self, 'voltage_knob_widget'):
-            self.voltage_knob_widget.setValue(35/10)
+            # Set to 1.0V/div (index 3 in voltage_steps)
+            self.voltage_step_index = 3
+            self.voltage_range_index = 1  # 1x multiplier
+            knob_value = int((self.voltage_step_index / (len(self.voltage_steps) - 1)) * 100)
+            self.voltage_knob_widget.setValue(knob_value)
+            self.voltage_knob_widget.setDisplayValue(self.voltage_range_index)
         if hasattr(self, 'trigger_knob'):
             self.trigger_knob.setValue(50)
         self.updateTerminalDisplay()
@@ -4265,7 +4302,12 @@ the measure button.
         if hasattr(self, 'timebase_knob_widget'):
             self.timebase_knob_widget.setValue(50)
         if hasattr(self, 'voltage_knob_widget'):
-            self.voltage_knob_widget.setValue(45/10)
+            # Set to 1.0V/div (index 3 in voltage_steps)
+            self.voltage_step_index = 3
+            self.voltage_range_index = 1  # 1x multiplier
+            knob_value = int((self.voltage_step_index / (len(self.voltage_steps) - 1)) * 100)
+            self.voltage_knob_widget.setValue(knob_value)
+            self.voltage_knob_widget.setDisplayValue(self.voltage_range_index)
         if hasattr(self, 'trigger_knob'):
             self.trigger_knob.setValue(50)
         if hasattr(self, 'control_knob_widget'):
