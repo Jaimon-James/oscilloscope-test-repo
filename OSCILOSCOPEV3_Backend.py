@@ -980,11 +980,6 @@ class OSCILOSCOPEV3_Backend(QObject):
                 if self.channel_vdiv[i] < 1:
                     plot_data_adjusted *= 1000
 
-                # Apply vertical position offset
-                plot_data_adjusted += self.channel_ypos[i]
-                # Apply horizontal position
-                x_offset = int(self.channel_xpos[i] * len(channel_data))
-                plot_data_adjusted = np.roll(plot_data_adjusted, x_offset)
                 # Create time base using channel-specific sampling rate
                 channel_sampling_rate = self.channel_configs[i].get("sampling_rate", 9000)
                 # CRITICAL FIX: Create display-friendly time base

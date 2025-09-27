@@ -25,6 +25,214 @@ from PyQt5.QtWidgets import QDial
 
 # Add performance optimization imports
 
+class InfiniteRotationDial(QDial):
+    """
+    Advanced infinite rotation dial with acceleration and visual feedback
+    Extends PyQt5's QDial widget with professional oscilloscope-style controls
+    """
+    valueChanged = pyqtSignal(float)
+    
+    def __init__(self, size=60, channel_idx=0, axis='x', parent=None):
+        super().__init__(parent)
+        
+        # Basic Properties
+        self.channel_idx = channel_idx
+        self.axis = axis  # 'x' or 'y'
+        self.setRange(0, 360)
+        self.setValue(180)  # Start at middle position
+        self.setWrapping(True)  # Enable infinite rotation
+        self.setNotchesVisible(True)
+        self.setFixedSize(size, size)
+        
+        # Advanced Rotation Features
+        self.accumulated_value = 0.0  # Total rotation beyond 360-degree cycles
+        self.last_value = 180  # Last dial value for delta calculation
+        self.rotation_speed = 0.0  # Current rotation speed
+        self.acceleration = 1.0  # Current acceleration multiplier (1.0x to 5.0x)
+        
+        # Mouse Interaction Features
+        self.mouse_press_time = 0
+        self.last_mouse_time = 0
+        self.mouse_pressed = False
+        
+        # Visual Feedback Features
+        self.flash_timer = QTimer()
+        self.flash_timer.setSingleShot(True)
+        self.flash_timer.timeout.connect(self.end_flash)
+        self.is_flashing = False
+        self.original_style = ""
+        
+        # Performance Features
+        self.update_timer = QTimer()
+        self.update_timer.setSingleShot(True)
+        self.update_timer.timeout.connect(self.reset_acceleration)
+        
+        # Connect signals - use the built-in QDial signal to avoid conflicts
+        super(InfiniteRotationDial, self).valueChanged.connect(self.on_value_changed)
+        
+        # Set initial style
+        self.setup_visual_style()
+    
+    def setup_visual_style(self):
+        """Setup the visual style for the dial"""
+        # Channel colors (matching oscilloscope channel colors)
+        channel_colors = [
+            (255, 0, 0),    # CH1: Red
+            (255, 255, 0),  # CH2: Yellow  
+            (255, 0, 255),  # CH3: Magenta
+            (0, 255, 0)     # CH4: Green
+        ]
+        
+        color = channel_colors[self.channel_idx % 4]
+        color_str = f"rgb({color[0]}, {color[1]}, {color[2]})"
+        
+        self.original_style = f"""
+            QDial {{
+                background-color: rgba(20, 20, 20, 0.8);
+                border: 2px solid {color_str};
+                border-radius: 30px;
+            }}
+            QDial::handle {{
+                background-color: {color_str};
+                border: 1px solid white;
+                border-radius: 8px;
+                width: 16px;
+                height: 16px;
+            }}
+        """
+        self.setStyleSheet(self.original_style)
+    
+    def mousePressEvent(self, event):
+        """Handle mouse press for acceleration calculation"""
+        super().mousePressEvent(event)
+        self.mouse_press_time = time.time()
+        self.last_mouse_time = self.mouse_press_time
+        self.mouse_pressed = True
+        self.rotation_speed = 0.0
+        self.acceleration = 1.0
+    
+    def mouseMoveEvent(self, event):
+        """Handle mouse move for rotation detection and acceleration"""
+        if not self.mouse_pressed:
+            return
+            
+        super().mouseMoveEvent(event)
+        
+        # Calculate rotation speed for acceleration
+        current_time = time.time()
+        time_delta = current_time - self.last_mouse_time
+        
+        if time_delta > 0:
+            # Calculate speed (degrees per second)
+            current_value = self.value()
+            value_delta = abs(current_value - self.last_value)
+            
+            # Handle wrapping
+            if value_delta > 180:
+                value_delta = 360 - value_delta
+            
+            self.rotation_speed = value_delta / time_delta
+            
+            # Calculate acceleration (1.0x to 5.0x multiplier)
+            self.acceleration = min(max(1.0, self.rotation_speed / 100), 5.0)
+            
+            self.last_mouse_time = current_time
+            self.last_value = current_value
+    
+    def mouseReleaseEvent(self, event):
+        """Handle mouse release to reset acceleration"""
+        super().mouseReleaseEvent(event)
+        self.mouse_pressed = False
+        
+        # Reset acceleration after a short delay
+        self.update_timer.start(200)  # 200ms delay
+    
+    def on_value_changed(self, value):
+        """Handle value change with accumulated tracking and acceleration"""
+        print(f"🔍 DIAL DEBUG: CH{self.channel_idx+1} {self.axis.upper()} - Raw value: {value}, Last: {self.last_value}")
+        
+        # Calculate value change with wrapping detection
+        value_change = value - self.last_value
+        
+        # Handle wrapping (360° to 0° or 0° to 360°)
+        if value_change > 180:
+            value_change -= 360
+        elif value_change < -180:
+            value_change += 360
+        
+        # Apply acceleration to the change
+        accelerated_change = value_change * self.acceleration
+        
+        # Update accumulated value
+        self.accumulated_value += accelerated_change
+        
+        # Update last value
+        self.last_value = value
+        
+        print(f"🔍 DIAL DEBUG: CH{self.channel_idx+1} {self.axis.upper()} - Change: {value_change:.1f}°, Accel: {self.acceleration:.1f}x, Accumulated: {self.accumulated_value:.2f}")
+        
+        # Trigger flash animation
+        self.trigger_flash()
+        
+        # Emit signal with accumulated value
+        self.valueChanged.emit(self.accumulated_value)
+    
+    def trigger_flash(self):
+        """Trigger flash animation"""
+        if not self.is_flashing:
+            self.is_flashing = True
+            
+            # Flash to yellow
+            flash_style = """
+                QDial {
+                    background-color: rgba(255, 255, 0, 0.3);
+                    border: 2px solid yellow;
+                    border-radius: 30px;
+                }
+                QDial::handle {
+                    background-color: yellow;
+                    border: 1px solid white;
+                    border-radius: 8px;
+                    width: 16px;
+                    height: 16px;
+                }
+            """
+            self.setStyleSheet(flash_style)
+            
+            # Start flash timer
+            self.flash_timer.start(100)  # 100ms flash duration
+    
+    def end_flash(self):
+        """End flash animation"""
+        self.is_flashing = False
+        self.setStyleSheet(self.original_style)
+    
+    def reset_acceleration(self):
+        """Reset acceleration to base value"""
+        self.acceleration = 1.0
+        self.rotation_speed = 0.0
+    
+    def get_accumulated_value(self):
+        """Get the accumulated rotation value"""
+        return self.accumulated_value
+    
+    def reset_accumulated_value(self):
+        """Reset accumulated value to zero"""
+        self.accumulated_value = 0.0
+        self.last_value = 180
+        self.setValue(180)
+        self.valueChanged.emit(0.0)
+    
+    def set_accumulated_value(self, value):
+        """Set accumulated value (for external control)"""
+        self.accumulated_value = value
+        self.valueChanged.emit(value)
+    
+    def test_dial(self):
+        """Test method to verify dial is working"""
+        print(f"🔍 TEST: CH{self.channel_idx+1} {self.axis.upper()} dial test - Accumulated: {self.accumulated_value}")
+        return self.accumulated_value
+
 class CustomQDialKnob(QDial):
     """Custom QDial-based knob that maintains AbletonKnob interface"""
     valueChanged = pyqtSignal(float)
@@ -2154,9 +2362,12 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
                     padding: {dpi_manager.scale_size(8)}px;
                 }}
                 QPushButton:checked {{
-                    background: {['#00FFFF', '#FFFF00', '#FF00FF', '#00FF00'][i]};
-                    color: #2A2A2A;
+                    background: #FFFFFF;
+                    color: {['#00FFFF', '#FFFF00', '#FF00FF', '#00FF00'][i]};
                     border: 2px solid #000000;
+                    border-radius: {dpi_manager.scale_size(10)}px;
+                    font-weight: 700;
+                    text-shadow: 0 0 8px {['#00FFFF', '#FFFF00', '#FF00FF', '#00FF00'][i]}, 0 0 12px {['#00FFFF', '#FFFF00', '#FF00FF', '#00FF00'][i]}, 0 0 16px {['#00FFFF', '#FFFF00', '#FF00FF', '#00FF00'][i]};
                 }}
             """)
             btn.toggled.connect(lambda checked, ch=i: self.onChannelToggleButtonChanged(ch, checked))
@@ -4920,17 +5131,119 @@ RUN:      {run_state}"""
         self.scope_display.update()
 
     def onChannelXPosChanged(self, ch, value):
-        """Handle X POS knob change for a specific channel."""
-        x_offset = (value / 25) * 2.0
-        self.scope_display.setChannelXPosition(ch, x_offset)
-        # Remove value label update
+        """Handle X POS knob change for a specific channel with infinite rotation."""
+        # Initialize position tracking if not exists
+        if not hasattr(self, 'channel_x_positions'):
+            self.channel_x_positions = [0.0] * 4
+        if not hasattr(self, 'channel_x_last_values'):
+            self.channel_x_last_values = [180] * 4  # Start at center (180°)
+        if not hasattr(self, 'channel_x_cumulative_deltas'):
+            self.channel_x_cumulative_deltas = [0.0] * 4  # Track cumulative deltas
+        
+        # Calculate position change based on dial rotation
+        last_value = self.channel_x_last_values[ch]
+        value_change = value - last_value
+        
+        # Handle wrapping (360° to 0° or 0° to 360°) with improved logic
+        if value_change > 180:
+            value_change -= 360
+        elif value_change < -180:
+            value_change += 360
+        
+        # Additional check for large jumps that might indicate initialization or reset
+        if abs(value_change) > 90:  # If change is more than 90 degrees, likely a reset
+            print(f"🔄 CH{ch+1} X: Large value change detected ({value_change:.1f}°), treating as reset")
+            value_change = 0  # Ignore large jumps to prevent position resets
+        
+        # Convert rotation to position offset (1 degree = 0.05 divisions for better sensitivity)
+        position_change = value_change * 0.05
+        self.channel_x_cumulative_deltas[ch] += position_change
+        
+        # Clamp position to extended range (±50 divisions for better positioning)
+        self.channel_x_cumulative_deltas[ch] = max(-50.0, min(50.0, self.channel_x_cumulative_deltas[ch]))
+        
+        # Update display
+        self.scope_display.setChannelXPosition(ch, self.channel_x_cumulative_deltas[ch])
+        self.channel_x_last_values[ch] = value
+        
+        # Debug information
+        print(f"🔄 CH{ch+1} X: Dial={value}°, Change={value_change:.1f}°, Position={self.channel_x_cumulative_deltas[ch]:.2f} div")
+        
         self.scope_display.update()
 
     def onChannelYPosChanged(self, ch, value):
-        """Handle Y POS knob change for a specific channel."""
-        y_offset = (value / 25) * 2.0
-        self.scope_display.setChannelYPosition(ch, y_offset)
-        # Remove value label update
+        """Handle Y POS knob change for a specific channel with infinite rotation."""
+        # Initialize position tracking if not exists
+        if not hasattr(self, 'channel_y_positions'):
+            self.channel_y_positions = [0.0] * 4
+        if not hasattr(self, 'channel_y_last_values'):
+            self.channel_y_last_values = [180] * 4  # Start at center (180°)
+        if not hasattr(self, 'channel_y_cumulative_deltas'):
+            self.channel_y_cumulative_deltas = [0.0] * 4  # Track cumulative deltas
+        
+        # Calculate position change based on dial rotation
+        last_value = self.channel_y_last_values[ch]
+        value_change = value - last_value
+        
+        # Handle wrapping (360° to 0° or 0° to 360°) with improved logic
+        if value_change > 180:
+            value_change -= 360
+        elif value_change < -180:
+            value_change += 360
+        
+        # Additional check for large jumps that might indicate initialization or reset
+        if abs(value_change) > 90:  # If change is more than 90 degrees, likely a reset
+            print(f"🔄 CH{ch+1} Y: Large value change detected ({value_change:.1f}°), treating as reset")
+            value_change = 0  # Ignore large jumps to prevent position resets
+        
+        # Convert rotation to position offset (1 degree = 0.05 divisions for better sensitivity)
+        position_change = value_change * 0.05
+        self.channel_y_cumulative_deltas[ch] += position_change
+        
+        # Clamp position to extended range (±50 divisions for better positioning)
+        self.channel_y_cumulative_deltas[ch] = max(-50.0, min(50.0, self.channel_y_cumulative_deltas[ch]))
+        
+        # Update display
+        self.scope_display.setChannelYPosition(ch, self.channel_y_cumulative_deltas[ch])
+        self.channel_y_last_values[ch] = value
+        
+        # Debug information
+        print(f"🔄 CH{ch+1} Y: Dial={value}°, Change={value_change:.1f}°, Position={self.channel_y_cumulative_deltas[ch]:.2f} div")
+        
+        self.scope_display.update()
+
+    def update_xpos(self, channel_idx, dial):
+        """Update X position for a channel using infinite dial"""
+        if hasattr(self, 'scope_display') and self.scope_display:
+            # Get accumulated value and apply scaling (0.1 as specified)
+            position = dial.get_accumulated_value() * 0.1
+            self.scope_display.setChannelXPosition(channel_idx, position)
+            self.scope_display.update()
+            print(f"🔄 CH{channel_idx+1} X: Position updated to {position:.2f} divisions")
+
+    def update_ypos(self, channel_idx, dial):
+        """Update Y position for a channel using infinite dial"""
+        if hasattr(self, 'scope_display') and self.scope_display:
+            # Get accumulated value and apply scaling (0.1 as specified)
+            position = dial.get_accumulated_value() * 0.1
+            self.scope_display.setChannelYPosition(channel_idx, position)
+            self.scope_display.update()
+            print(f"🔄 CH{channel_idx+1} Y: Position updated to {position:.2f} divisions")
+
+    def resetChannelPosition(self, ch, axis='both'):
+        """Reset channel position to center (0 divisions)"""
+        if axis in ['x', 'both']:
+            if hasattr(self, 'channel_x_cumulative_deltas'):
+                self.channel_x_cumulative_deltas[ch] = 0.0
+                self.scope_display.setChannelXPosition(ch, 0.0)
+                print(f"🔄 CH{ch+1} X: Position reset to 0 divisions")
+        
+        if axis in ['y', 'both']:
+            if hasattr(self, 'channel_y_cumulative_deltas'):
+                self.channel_y_cumulative_deltas[ch] = 0.0
+                self.scope_display.setChannelYPosition(ch, 0.0)
+                print(f"🔄 CH{ch+1} Y: Position reset to 0 divisions")
+        
         self.scope_display.update()
 
     def onMathYPosChanged(self, value):

@@ -615,8 +615,9 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             (0, 255, 0)       # CH4: Green
         ]
         
-        # Channel positioning (vertical offset in divisions)
+        # Channel positioning (offset in divisions)
         self.channel_position = {
+            'x': [0.0, 0.0, 0.0, 0.0],  # X position offset for each channel
             'y': [0.0, 1.0, -1.0, 2.0]  # Y position offset for each channel
         }
         
@@ -726,17 +727,22 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         view_box.setMouseMode(pg.ViewBox.PanMode)  # Set default to pan mode (drag to move plot)
         # Users can right-click the plot to switch between pan and rectangle zoom modes using the context menu.
         
+        # CRITICAL FIX: Disable auto-ranging to prevent view rescaling when data moves outside range
+        view_box.enableAutoRange(axis='x', enable=False)  # Disable X auto-ranging
+        view_box.enableAutoRange(axis='y', enable=False)  # Disable Y auto-ranging
+        view_box.setAutoVisible(x=False, y=False)  # Disable auto-visible for both axes
+        
         # Connect view range change signals with crash prevention
         # Use only sigRangeChanged to avoid multiple simultaneous signals
         view_box.sigRangeChanged.connect(self.onViewRangeChangedSafe)
         
-        # Configure plot area with prominent axis labels
+        # Configure plot area with smaller axis labels
         self.plot_widget.setLabel('left', 'Voltage', units='V', 
-                                 **{'font-size': f'{dpi_manager.scale_font_size(12)}pt',
+                                 **{'font-size': f'{dpi_manager.scale_font_size(8)}pt',  # Reduced from 12 to 8
                                     'font-family': FONTS.get('bold', 'Arial'),
                                     'color': '#FFFFFF'})
         self.plot_widget.setLabel('bottom', 'Time', units='s',
-                                 **{'font-size': f'{dpi_manager.scale_font_size(12)}pt',
+                                 **{'font-size': f'{dpi_manager.scale_font_size(8)}pt',  # Reduced from 12 to 8
                                     'font-family': FONTS.get('bold', 'Arial'),
                                     'color': '#FFFFFF'})
         
@@ -785,6 +791,9 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         # Set grid pen for oscilloscope-style appearance
         grid_pen = pg.mkPen(color=(0, 120, 0), width=1, style=pg.QtCore.Qt.SolidLine)
         self.plot_widget.getPlotItem().getViewBox().setBackgroundColor('#050505')
+        
+        # Add proper border to the graph
+        self.plot_widget.getPlotItem().getViewBox().setBorder(pg.mkPen(color=(80, 80, 80), width=2))
         
         # Remove center crosshair lines to prevent crashes when zoomed out
         # The grid lines provide sufficient reference without universal axes
@@ -1048,10 +1057,10 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         # Apply safety limits to voltage range
         voltage_range = max(0.001, min(voltage_range, 1000.0))  # Limit between 1mV and 1000V
         
-        # Set view range with proper oscilloscope scaling and safety padding
-        self.plot_widget.setXRange(0, time_range, padding=0.05)  # 5% padding for safety
+        # Set view range with proper oscilloscope scaling and NO padding to prevent auto-ranging
+        self.plot_widget.setXRange(0, time_range, padding=0)  # No padding to prevent auto-ranging
         print(f"📊 VIEW: X axis set to [0, {time_range:.3f}s]")
-        self.plot_widget.setYRange(-voltage_range/2, voltage_range/2, padding=0.05)  # 5% padding for safety
+        self.plot_widget.setYRange(-voltage_range/2, voltage_range/2, padding=0)  # No padding to prevent auto-ranging
         
         # Update tick spacing based on current divisions with safety limits
         left_axis = self.plot_widget.getAxis('left')
@@ -1095,7 +1104,7 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
                 y_min = max(y_min - y_padding, -1000.0)
                 y_max = min(y_max + y_padding, 1000.0)
                 
-                # Set focused view range
+                # Set focused view range with NO padding to prevent auto-ranging
                 self.plot_widget.setXRange(x_min, x_max, padding=0)
                 self.plot_widget.setYRange(y_min, y_max, padding=0)
                 
@@ -1202,6 +1211,9 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             
             # Update throttling timestamp
             self.last_axis_update_time = time.time() * 1000
+            
+            # Update font sizes based on zoom level for better readability
+            self.updateFontSizesBasedOnZoom(x_span, y_span)
             
             # Provide user feedback about current zoom level
             zoom_info = self.getZoomLevelInfo(x_span, y_span)
@@ -1472,6 +1484,48 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         
         return f"labels updated ({time_zoom}, {voltage_zoom})"
     
+    def updateFontSizesBasedOnZoom(self, x_span, y_span):
+        """Update font sizes dynamically based on zoom level for optimal readability"""
+        try:
+            # Calculate appropriate font size based on zoom level
+            # Smaller spans (more zoomed in) = smaller font size
+            # Larger spans (more zoomed out) = larger font size
+            
+            # Time-based font sizing
+            if x_span >= 1.0:
+                time_font_size = dpi_manager.scale_font_size(8)  # Wide view - larger font
+            elif x_span >= 0.1:
+                time_font_size = dpi_manager.scale_font_size(7)  # Medium view
+            elif x_span >= 0.01:
+                time_font_size = dpi_manager.scale_font_size(6)  # Narrow view
+            else:
+                time_font_size = dpi_manager.scale_font_size(5)  # Very narrow view - smaller font
+            
+            # Voltage-based font sizing
+            if y_span >= 10.0:
+                voltage_font_size = dpi_manager.scale_font_size(8)  # Wide view - larger font
+            elif y_span >= 1.0:
+                voltage_font_size = dpi_manager.scale_font_size(7)  # Medium view
+            elif y_span >= 0.1:
+                voltage_font_size = dpi_manager.scale_font_size(6)  # Narrow view
+            else:
+                voltage_font_size = dpi_manager.scale_font_size(5)  # Very narrow view - smaller font
+            
+            # Update axis labels with dynamic font sizes
+            self.plot_widget.setLabel('left', 'Voltage', units='V', 
+                                     **{'font-size': f'{voltage_font_size}pt',
+                                        'font-family': FONTS.get('bold', 'Arial'),
+                                        'color': '#FFFFFF'})
+            self.plot_widget.setLabel('bottom', 'Time', units='s',
+                                     **{'font-size': f'{time_font_size}pt',
+                                        'font-family': FONTS.get('bold', 'Arial'),
+                                        'color': '#FFFFFF'})
+            
+            print(f"🎨 FONT UPDATE: Time={time_font_size}pt, Voltage={voltage_font_size}pt (X:{x_span:.3f}s, Y:{y_span:.3f}V)")
+            
+        except Exception as e:
+            print(f"⚠️ FONT UPDATE ERROR: {e}")
+    
     def updateAxisLabels(self):
         """Update axis labels with appropriate units based on current divisions"""
         # Update voltage axis label
@@ -1672,8 +1726,11 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
                     # Apply vertical positioning
                     positioned_voltage = voltage_array + self.channel_position['y'][ch] * self.voltage_div[ch]
                     
+                    # Apply horizontal positioning
+                    positioned_time = time_array + self.channel_position['x'][ch] * self.time_div
+                    
                     # Update curve with backend data
-                    self.channel_curves[ch].setData(time_array, positioned_voltage)
+                    self.channel_curves[ch].setData(positioned_time, positioned_voltage)
                     curves_updated = True
                     print(f"✅ CH{ch+1}: Updated with {len(voltage_data)} backend data points")
                     
@@ -1804,11 +1861,15 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
                     # Apply vertical positioning
                     positioned_voltage = voltage_array + self.channel_position['y'][ch] * self.voltage_div[ch]
                     
+                    # Apply horizontal positioning
+                    positioned_time = time_array + self.channel_position['x'][ch] * self.time_div
+                    
                     print(f"📊 DISPLAY CH{ch}: After positioning - voltage range: {np.min(positioned_voltage):.3f} to {np.max(positioned_voltage):.3f}")
                     print(f"📊 DISPLAY CH{ch}: Position offset: {self.channel_position['y'][ch]} * {self.voltage_div[ch]} = {self.channel_position['y'][ch] * self.voltage_div[ch]}")
+                    print(f"📊 DISPLAY CH{ch}: X position offset: {self.channel_position['x'][ch]} * {self.time_div} = {self.channel_position['x'][ch] * self.time_div}")
                     
                     # Update curve with backend data
-                    self.channel_curves[ch].setData(time_array, positioned_voltage)
+                    self.channel_curves[ch].setData(positioned_time, positioned_voltage)
                     curves_updated = True
                     print(f"✅ DISPLAY CH{ch}: Updated curve with {len(voltage_data)} data points")
                     
@@ -1829,33 +1890,17 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
                         view_range = self.plot_widget.getPlotItem().getViewBox().viewRange()
                         print(f"📊 CH{ch} plot view range: X={view_range[0]}, Y={view_range[1]}")
                         
-                        # CRITICAL FIX: Always check if data is visible and auto-scale if needed
+                        # Check if data is visible but DO NOT auto-scale - keep graph fixed
                         x_min, x_max = view_range[0]
                         y_min, y_max = view_range[1]
                         data_in_x_range = np.min(time_array) <= x_max and np.max(time_array) >= x_min
                         data_in_y_range = np.min(positioned_voltage) <= y_max and np.max(positioned_voltage) >= y_min
                         print(f"📊 CH{ch} data visibility: X_range_ok={data_in_x_range}, Y_range_ok={data_in_y_range}")
                         
-                        # Auto-scale if data is not visible (regardless of scrolling mode)
+                        # Note: Data may move outside view range due to position changes - this is expected behavior
+                        # The graph grid and axes remain fixed while only the channel data moves
                         if not data_in_x_range or not data_in_y_range:
-                            print(f"⚠️ CH{ch} DATA OUTSIDE VIEW RANGE! Auto-scaling to fit data...")
-                            # Auto-scale to fit data with margins
-                            margin = 0.1
-                            time_span = np.max(time_array) - np.min(time_array)
-                            voltage_span = np.max(positioned_voltage) - np.min(positioned_voltage)
-                            
-                            # Ensure minimum margins for visibility
-                            time_margin = max(time_span * margin, 0.001)  # At least 1ms margin
-                            voltage_margin = max(voltage_span * margin, 0.1)  # At least 0.1V margin
-                            
-                            new_x_min = np.min(time_array) - time_margin
-                            new_x_max = np.max(time_array) + time_margin
-                            new_y_min = np.min(positioned_voltage) - voltage_margin
-                            new_y_max = np.max(positioned_voltage) + voltage_margin
-                            
-                            self.plot_widget.setXRange(new_x_min, new_x_max)
-                            self.plot_widget.setYRange(new_y_min, new_y_max)
-                            print(f"📊 CH{ch} AUTO-SCALED: X=[{new_x_min:.6f}, {new_x_max:.6f}], Y=[{new_y_min:.3f}, {new_y_max:.3f}]")
+                            print(f"📊 CH{ch} NOTE: Channel data moved outside view range due to position adjustment - graph remains fixed")
                         
                         if self.scrolling_mode and has_scrolling_data:
                             print(f"🔄 CH{ch} SCROLLING MODE: View range managed by scrolling window")
@@ -2003,8 +2048,11 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
                     # Apply vertical positioning
                     voltage_data = channel_data + self.channel_position['y'][ch] * self.voltage_div[ch]
                     
+                    # Apply horizontal positioning
+                    time_data = time_array + self.channel_position['x'][ch] * self.time_div
+                    
                     # PERFORMANCE: Update only single curve (50% reduction in curve updates)
-                    self.channel_curves[ch].setData(time_array, voltage_data)
+                    self.channel_curves[ch].setData(time_data, voltage_data)
                     
                     # Mark as clean
                     self.data_dirty_flags[ch] = False
@@ -2178,9 +2226,12 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
 
                 # Apply vertical positioning with new voltage division
                 voltage_data = channel_data + self.channel_position['y'][channel] * self.voltage_div[channel]
+                
+                # Apply horizontal positioning
+                time_data = time_array + self.channel_position['x'][channel] * self.time_div
 
                 # Update curve immediately
-                self.channel_curves[channel].setData(time_array, voltage_data)
+                self.channel_curves[channel].setData(time_data, voltage_data)
                 print(f"🔧 VOLTAGE: CH{channel+1} voltage division updated from {old_voltage_div:.6f}V to {voltage_div:.6f}V - curve updated immediately")
             else:
                 print(f"🔧 VOLTAGE: CH{channel+1} voltage division updated to {voltage_div:.6f}V - will apply on next data update")
@@ -2263,8 +2314,9 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         pass  # PyQtGraph cursors are handled differently
     
     def setChannelXPosition(self, channel, position):
-        """Set channel X position for compatibility"""
-        pass  # Handled by setChannelPosition
+        """Set channel X position (in divisions)"""
+        if 0 <= channel < 4:
+            self.channel_position['x'][channel] = position
     
     def setChannelYPosition(self, channel, position):
         """Set channel Y position for compatibility"""

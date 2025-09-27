@@ -74,12 +74,13 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.oscilloscopeFrame.setStyleSheet("""
             QFrame {
                 background-color: #2a2a2a;
-                border: 3px solid #555555;
-                border-radius: 8px;
+                border: 2x solid #555555;
+                border-radius: 6x;
                 margin: 0px;
             }
         """)
         self.oscilloscopeFrame.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.oscilloscopeFrame.setMinimumSize(1000, 700)  # Ensure minimum size for proper graph display
         
         # Create main horizontal layout for left and right sections inside the oscilloscope frame
         self.mainHorizontalLayout = QHBoxLayout(self.oscilloscopeFrame)
@@ -93,9 +94,9 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.create_left_section()
         self.create_right_section()
         
-        # Set stretch factors: left section gets 70%, right section gets 30%
-        self.mainHorizontalLayout.addLayout(self.leftVerticalLayout, 7)  # 70% of space
-        self.mainHorizontalLayout.addLayout(self.rightVerticalLayout, 3)  # 30% of space
+        # Set stretch factors: left section gets 75%, right section gets 25% for better graph visibility
+        self.mainHorizontalLayout.addLayout(self.leftVerticalLayout, 8)  # 75% of space for graph area
+        self.mainHorizontalLayout.addLayout(self.rightVerticalLayout, 2)  # 25% of space for controls
         
         # Add the oscilloscope frame to the main layout
         self.mainVerticalLayout.addWidget(self.oscilloscopeFrame)
@@ -117,10 +118,10 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         # Create control section
         self.create_control_section()
         
-        # Add components to left section
-        self.leftVerticalLayout.addWidget(self.graphframe, 3)  # Graph gets most space
+        # Add components to left section - Fixed proportions for proper visibility
+        self.leftVerticalLayout.addWidget(self.graphframe, 5)  # Graph gets more space but not overwhelming
         self.leftVerticalLayout.addLayout(self.channelHorizontalLayout, 1)  # Channel panels
-        self.leftVerticalLayout.addWidget(self.Control_Button_Panel, 0)  # Control panel (fixed height)
+        self.leftVerticalLayout.addWidget(self.Control_Button_Panel, 0)  # Control panel (fixed height - ensures AUTO button is visible)
         
     def create_right_section(self):
         """Create the right section with timebase, trigger, cursor, measurement display, and cursor toggle"""
@@ -275,24 +276,42 @@ class MainWindow(ResponsiveVirtualOscilloscope):
     def create_graph_frame(self):
         """Create the main graph display frame using existing PyQtGraph display"""
         self.graphframe = QFrame()
-        self.graphframe.setFrameShape(QFrame.NoFrame)
-        self.graphframe.setFrameShadow(QFrame.Plain)
-        # Ensure graph frame expands properly
+        self.graphframe.setFrameShape(QFrame.StyledPanel)
+        self.graphframe.setFrameShadow(QFrame.Raised)
+        
+        # Add proper styling with border to match the overall design
+        self.graphframe.setStyleSheet("""
+            QFrame {
+                background-color: #1a1a1a;
+                border: 1px solid #444444;
+                border-radius:1px;
+                margin: 0px;
+            }
+        """)
+        
+        # Set proper size policy to ensure graph displays fully
         self.graphframe.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.graphframe.setMinimumHeight(100)  # Ensure minimum height for proper display
+        self.graphframe.setMinimumWidth(400)   # Ensure minimum width for proper display
         
         self.graphVerticalLayout = QVBoxLayout(self.graphframe)
-        self.graphVerticalLayout.setContentsMargins(0, 0, 0, 0)
+        self.graphVerticalLayout.setContentsMargins(5, 5, 5, 5)  # Add small margins for better appearance
         self.graphVerticalLayout.setSpacing(0)
         
         # Use the existing PyQtGraph display from parent class
         if hasattr(self, 'scope_display'):
             self.graphView = self.scope_display
+            # Ensure the graph view fills the frame properly
             self.graphView.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            self.graphView.setMinimumHeight(250)  # Ensure minimum height for graph
+            self.graphView.setMinimumWidth(100)#ensure minimum width for graph
             self.graphVerticalLayout.addWidget(self.graphView)
         else:
             # Fallback to QGraphicsView if scope_display is not available
             self.graphView = QGraphicsView()
             self.graphView.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            self.graphView.setMinimumHeight(250)  # Ensure minimum height for graph
+            self.graphView.setMinimumWidth(100)   # Ensure minimum width for graph
             self.graphVerticalLayout.addWidget(self.graphView)
         
     def create_right_upper_section(self):
@@ -481,45 +500,79 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.timeDivGridLayout.setContentsMargins(6, 6, 6, 6)
         self.timeDivGridLayout.setSpacing(4)
         
-        # Time base range spinbox (acts as multiplier/scale factor)
+        # Time base range spinbox (acts as multiplier/scale factor) - LEFT ALIGNED
         self.timebaserange = QSpinBox()
         self.timebaserange.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
         self.timebaserange.setRange(-3, 3)  # Range multiplier (-3 to +3, matching existing)
         self.timebaserange.setValue(0)  # Default multiplier (x1)
         self.timebaserange.setSuffix("x")  # Add 'x' suffix to indicate multiplier
+        self.timebaserange.setMinimumSize(40, 25)  # Appropriate size for left alignment
+        self.timebaserange.setMaximumSize(50, 30)  # Good size for left column
         
-        # Time base dial (fine adjustment) - matching existing range
+        # Time base dial (fine adjustment) - SIZE TO FIT WITHIN WIDGET
         self.timebasedial = QDial()
-        self.timebasedial.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        self.timebasedial.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.timebasedial.setRange(0, 100)  # Fine adjustment range (matching existing)
         self.timebasedial.setValue(25)  # Default value (matching existing initial_val=25)
         self.timebasedial.setNotchesVisible(True)  # Show notches
-        self.timebasedial.setMaximumSize(180, 180)  # Increased size for timebase dial
+        self.timebasedial.setMinimumSize(80, 80)  # Size that fits within widget
+        self.timebasedial.setMaximumSize(100, 100)  # Maximum that stays within boundaries
         
-        # Time base value label (shows calculated value)
+        # Time base value label (shows calculated value) - OPTIMIZED LED DISPLAY
         self.timebaseValueLabel = QLabel("2.5ms")  # Initial value matching existing
         self.timebaseValueLabel.setAlignment(Qt.AlignCenter)
-        self.timebaseValueLabel.setStyleSheet("QLabel { background-color: #f0f0f0; border: 1px solid #ccc; padding: 2px; }")
+        self.timebaseValueLabel.setMaximumSize(60, 25)  # Optimized size for right alignment
+        self.timebaseValueLabel.setMinimumSize(50, 20)  # Appropriate size for layout
+        self.timebaseValueLabel.setStyleSheet("""
+            QLabel { 
+                background-color: #000000; 
+                color: #00FF00;
+                border: 2px solid #333333; 
+                border-radius: 4px;
+                padding: 2px;
+                font-family: 'Courier New', monospace;
+                font-size: 10px;
+                font-weight: bold;
+                text-shadow: 0 0 3px #00FF00;
+            }
+        """)
         
-        # Voltage division spinbox (acts as range multiplier)
+        # Voltage division spinbox (acts as range multiplier) - LEFT ALIGNED
         self.voltageDivisionSpinBox = QSpinBox()
         self.voltageDivisionSpinBox.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
         self.voltageDivisionSpinBox.setRange(0, 4)  # Range multiplier (0-4 for 0.1x to 1000x)
         self.voltageDivisionSpinBox.setValue(1)  # Default multiplier (1x)
         self.voltageDivisionSpinBox.setSuffix("x")  # Add 'x' suffix to indicate multiplier
+        self.voltageDivisionSpinBox.setMinimumSize(40, 25)  # Appropriate size for left alignment
+        self.voltageDivisionSpinBox.setMaximumSize(50, 30)  # Good size for left column
         
-        # Voltage division dial (fine adjustment) - matching existing range
+        # Voltage division dial (fine adjustment) - SIZE TO FIT WITHIN WIDGET
         self.voltagadivisondial = QDial()
-        self.voltagadivisondial.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        self.voltagadivisondial.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.voltagadivisondial.setRange(0, 100)  # Fine adjustment range (matching existing)
         self.voltagadivisondial.setValue(40)  # Default value (matching existing initial_val=40)
         self.voltagadivisondial.setNotchesVisible(True)  # Show notches
-        self.voltagadivisondial.setMaximumSize(180, 180)  # Increased size for voltage division dial
+        self.voltagadivisondial.setMinimumSize(80, 80)  # Size that fits within widget
+        self.voltagadivisondial.setMaximumSize(100, 100)  # Maximum that stays within boundaries
         
-        # Voltage division value label (shows calculated value)
+        # Voltage division value label (shows calculated value) - OPTIMIZED LED DISPLAY
         self.voltageValueLabel = QLabel("40.0V")  # Initial value matching existing
         self.voltageValueLabel.setAlignment(Qt.AlignCenter)
-        self.voltageValueLabel.setStyleSheet("QLabel { background-color: #f0f0f0; border: 1px solid #ccc; padding: 2px; }")
+        self.voltageValueLabel.setMaximumSize(60, 25)  # Optimized size for right alignment
+        self.voltageValueLabel.setMinimumSize(50, 20)  # Appropriate size for layout
+        self.voltageValueLabel.setStyleSheet("""
+            QLabel { 
+                background-color: #000000; 
+                color: #00FF00;
+                border: 2px solid #333333; 
+                border-radius: 4px;
+                padding: 2px;
+                font-family: 'Courier New', monospace;
+                font-size: 10px;
+                font-weight: bold;
+                text-shadow: 0 0 3px #00FF00;
+            }
+        """)
         
         # Connect value changes to update calculated values
         self.timebasedial.valueChanged.connect(self.update_timebase_label)
@@ -540,20 +593,34 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         
         
         
-        # Layout: Row 0 - Time base controls, Row 1 - Voltage controls
-        # Time base row
-        self.timeDivGridLayout.addWidget(timebaseRangeLabel, 0, 0)
+        # Layout: Dials aligned to top equal with their labels
+        # Set row stretch for proper alignment
+        self.timeDivGridLayout.setRowStretch(0, 1)  # Time base label and dial row
+        self.timeDivGridLayout.setRowStretch(1, 1)  # Voltage label and dial row
         
-        self.timeDivGridLayout.addWidget(self.timebaserange, 1, 0)
-        self.timeDivGridLayout.addWidget(self.timebasedial, 1, 1)
-        self.timeDivGridLayout.addWidget(self.timebaseValueLabel, 1, 2)
+        # Time base row - Dial aligned to top equal with label
+        self.timeDivGridLayout.addWidget(timebaseRangeLabel, 0, 0)  # Time/div label
+        self.timeDivGridLayout.addWidget(self.timebasedial, 0, 1)  # Time/div dial aligned to top with label
+        self.timeDivGridLayout.addWidget(self.timebaserange, 0, 2)  # Time/div spinbox
+        self.timeDivGridLayout.addWidget(self.timebaseValueLabel, 0, 3)  # Time/div LED
         
-        # Voltage division row
-        self.timeDivGridLayout.addWidget(voltageRangeLabel, 2, 0)
+        # Voltage division row - Dial aligned to top equal with label
+        self.timeDivGridLayout.addWidget(voltageRangeLabel, 1, 0)  # Volt/div label
+        self.timeDivGridLayout.addWidget(self.voltagadivisondial, 1, 1)  # Volt/div dial aligned to top with label
+        self.timeDivGridLayout.addWidget(self.voltageDivisionSpinBox, 1, 2)  # Volt/div spinbox
+        self.timeDivGridLayout.addWidget(self.voltageValueLabel, 1, 3)  # Volt/div LED
         
-        self.timeDivGridLayout.addWidget(self.voltageDivisionSpinBox, 3, 0)
-        self.timeDivGridLayout.addWidget(self.voltagadivisondial, 3, 1)
-        self.timeDivGridLayout.addWidget(self.voltageValueLabel, 3, 2)
+        # Set column stretch for proper alignment
+        self.timeDivGridLayout.setColumnStretch(0, 1)  # Labels column
+        self.timeDivGridLayout.setColumnStretch(1, 4)  # Dials column (maximum space)
+        self.timeDivGridLayout.setColumnStretch(2, 1)  # Spinboxes column
+        self.timeDivGridLayout.setColumnStretch(3, 1)  # LEDs column
+        
+        # Set top alignment for dials to match their labels
+        self.timeDivGridLayout.setAlignment(timebaseRangeLabel, Qt.AlignTop)
+        self.timeDivGridLayout.setAlignment(self.timebasedial, Qt.AlignTop)
+        self.timeDivGridLayout.setAlignment(voltageRangeLabel, Qt.AlignTop)
+        self.timeDivGridLayout.setAlignment(self.voltagadivisondial, Qt.AlignTop)
         
     def create_trigger_panel(self):
         """Create Trigger Panel"""
@@ -964,7 +1031,7 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         channel_colors = ['#00FFFF', '#FFFF00', '#FF00FF', '#00FF00']  # Cyan, Yellow, Magenta, Green
         channel_color = channel_colors[channel_idx] if channel_idx < len(channel_colors) else '#FFFFFF'
         
-        # Apply styling - matching existing channel button styling
+        # Apply styling - fluorescent white background with LED glow effect when on
         button.setStyleSheet(f"""
             QPushButton {{
                 background: #2A2A2A;
@@ -977,9 +1044,12 @@ class MainWindow(ResponsiveVirtualOscilloscope):
                 padding: 8px;
             }}
             QPushButton:checked {{
-                background: {channel_color};
-                color: #2A2A2A;
+                background: #FFFFFF;
+                color: {channel_color};
                 border: 2px solid #000000;
+                border-radius: 10px;
+                font-weight: 700;
+                text-shadow: 0 0 8px {channel_color}, 0 0 12px {channel_color}, 0 0 16px {channel_color};
             }}
         """)
         
@@ -987,21 +1057,17 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         layout.addWidget(button, 0, 0, 1, 2)
         
         # X and Y position dials - matching existing X/Y position dial behavior
-        # X position dial (bipolar range -50 to +50, matching existing)
-        x_dial = QDial()
+        # X position dial (infinite rotation for continuous movement)
+        from main import InfiniteRotationDial
+        channel_idx = int(title.replace("CH", "")) - 1  # Extract channel index (0-3)
+        x_dial = InfiniteRotationDial(size=60, channel_idx=channel_idx, axis='x')
         x_dial.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
-        x_dial.setRange(-50, 50)  # Bipolar range matching existing X position dials
-        x_dial.setValue(0)  # Center position
-        x_dial.setNotchesVisible(True)
         x_dial.setMaximumSize(60, 60)  # Limit maximum size for channel dials
         setattr(self, x_dial_name, x_dial)
         
-        # Y position dial (bipolar range -100 to +100, matching existing)
-        y_dial = QDial()
+        # Y position dial (infinite rotation for continuous movement)
+        y_dial = InfiniteRotationDial(size=60, channel_idx=channel_idx, axis='y')
         y_dial.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
-        y_dial.setRange(-100, 100)  # Bipolar range matching existing Y position dials
-        y_dial.setValue(0)  # Center position
-        y_dial.setNotchesVisible(True)
         y_dial.setMaximumSize(60, 60)  # Limit maximum size for channel dials
         setattr(self, y_dial_name, y_dial)
         
@@ -1433,6 +1499,7 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         """Create Control Button Panel"""
         self.Control_Button_Panel = QGroupBox("Controls")
         self.Control_Button_Panel.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        self.Control_Button_Panel.setFixedHeight(80)  # Fixed height to ensure AUTO button is always visible
         # Make control panel header white
         self.Control_Button_Panel.setStyleSheet("""
             QGroupBox {
@@ -1683,6 +1750,30 @@ class MainWindow(ResponsiveVirtualOscilloscope):
             self.control_undo_shortcut = QShortcut(QKeySequence("U"), self)
             self.control_undo_shortcut.activated.connect(self.Undo_Toggle_Button.click)
     
+    def update_xpos(self, channel_idx, dial):
+        """Update X position for a channel using infinite dial"""
+        print(f"🔍 DEBUG: update_xpos called for CH{channel_idx+1}, accumulated_value={dial.get_accumulated_value()}")
+        if hasattr(self, 'scope_display') and self.scope_display:
+            # Get accumulated value and apply scaling (0.1 as specified)
+            position = dial.get_accumulated_value() * 0.1
+            self.scope_display.setChannelXPosition(channel_idx, position)
+            self.scope_display.update()
+            print(f"🔄 CH{channel_idx+1} X: Position updated to {position:.2f} divisions")
+        else:
+            print(f"❌ ERROR: scope_display not available for CH{channel_idx+1} X")
+
+    def update_ypos(self, channel_idx, dial):
+        """Update Y position for a channel using infinite dial"""
+        print(f"🔍 DEBUG: update_ypos called for CH{channel_idx+1}, accumulated_value={dial.get_accumulated_value()}")
+        if hasattr(self, 'scope_display') and self.scope_display:
+            # Get accumulated value and apply scaling (0.1 as specified)
+            position = dial.get_accumulated_value() * 0.1
+            self.scope_display.setChannelYPosition(channel_idx, position)
+            self.scope_display.update()
+            print(f"🔄 CH{channel_idx+1} Y: Position updated to {position:.2f} divisions")
+        else:
+            print(f"❌ ERROR: scope_display not available for CH{channel_idx+1} Y")
+
     def connect_channel_controls(self):
         """Connect channel toggle buttons and controls - matching existing implementation"""
         # Connect channel toggle buttons - matching existing channel button behavior
@@ -1699,11 +1790,15 @@ class MainWindow(ResponsiveVirtualOscilloscope):
             
             if hasattr(self, x_dial_name):
                 x_dial = getattr(self, x_dial_name)
-                x_dial.valueChanged.connect(lambda value, ch=i: self.onChannelXPosChanged(ch, value))
+                # Connect to new infinite dial system with proper closure
+                x_dial.valueChanged.connect(lambda value, ch=i, dial=x_dial: self.update_xpos(ch, dial))
+                print(f"🔗 Connected X dial for CH{i+1}")
             
             if hasattr(self, y_dial_name):
                 y_dial = getattr(self, y_dial_name)
-                y_dial.valueChanged.connect(lambda value, ch=i: self.onChannelYPosChanged(ch, value))
+                # Connect to new infinite dial system with proper closure
+                y_dial.valueChanged.connect(lambda value, ch=i, dial=y_dial: self.update_ypos(ch, dial))
+                print(f"🔗 Connected Y dial for CH{i+1}")
     
     def connect_timebase_controls(self):
         """Connect timebase and voltage division controls"""
@@ -1874,23 +1969,22 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.updateTerminalDisplay()
     
     def onChannelXPosChanged(self, channel_idx, value):
-        """Handle X POS knob change for a specific channel - matching existing implementation"""
-        # Map knob value (-50 to +50) to -2 to +2 divisions (matching existing formula)
-        x_offset = (value / 25) * 2.0
+        """Handle X POS knob change for a specific channel - improved range and scaling"""
+        # Map knob value (-100 to +100) to -4 to +4 divisions for better movement range
+        x_offset = (value / 100.0) * 4.0
         if hasattr(self, 'scope_display'):
             self.scope_display.setChannelXPosition(channel_idx, x_offset)
             self.scope_display.update()
-        print(f"📡 CH{channel_idx+1} X position: {value} -> {x_offset:.2f} divisions")
+        print(f"📡 CH{channel_idx+1} X position: {value} -> {x_offset:.2f} divisions (improved range)")
     
     def onChannelYPosChanged(self, channel_idx, value):
-        """Handle Y POS knob change for a specific channel with improved scaling"""
-        # Map knob value (-100 to +100) to a more reasonable range to prevent extreme stretching
-        # Use a smaller range to prevent channels from becoming too stretched
-        y_offset = (value / 100.0) * 1.0  # Map to -1 to +1 divisions instead of -2 to +2
+        """Handle Y POS knob change for a specific channel - improved range and no wrapping"""
+        # Map knob value (-150 to +150) to -3 to +3 divisions for better movement range
+        y_offset = (value / 150.0) * 3.0  # Map to -3 to +3 divisions for better range
         if hasattr(self, 'scope_display'):
             self.scope_display.setChannelYPosition(channel_idx, y_offset)
             self.scope_display.update()
-        print(f"📡 CH{channel_idx+1} Y position: {value} -> {y_offset:.2f} divisions (improved scaling)")
+        print(f"📡 CH{channel_idx+1} Y position: {value} -> {y_offset:.2f} divisions (improved range, no wrapping)")
     
     def onTimebaseChanged(self, value=None):
         """Handle timebase changes"""

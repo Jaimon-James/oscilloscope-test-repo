@@ -2694,6 +2694,12 @@ class ResponsiveOscilloscopeDisplay(QWidget):
             
             # Draw ONLY static background elements to cache (grid and background)
             background_painter.fillRect(self.background_pixmap.rect(), QBrush(QColor(5, 5, 10)))
+            
+            # Add proper border to the graph
+            border_pen = QPen(QColor(80, 80, 80), 2)  # Gray border
+            background_painter.setPen(border_pen)
+            background_painter.drawRect(0, 0, self.background_pixmap.width() - 1, self.background_pixmap.height() - 1)
+            
             self.drawGrid(background_painter)  # Cache only the grid
             # NOTE: Do NOT cache waveforms, cursors, corner controls, or any dynamic elements
             
@@ -2981,9 +2987,9 @@ class ResponsiveOscilloscopeDisplay(QWidget):
         center_x = self.width() // 2
         center_y = self.height() // 2
         
-        # Grid scale markings
+        # Grid scale markings - Smaller font size
         painter.setPen(QColor(150, 255, 150, 180))  # Bright green for visibility
-        font = QFont(FONTS['medium'], dpi_manager.scale_font_size(9))
+        font = QFont(FONTS['medium'], dpi_manager.scale_font_size(7))  # Reduced from 9 to 7
         font.setWeight(QFont.Medium)
         painter.setFont(font)
         
@@ -3027,9 +3033,9 @@ class ResponsiveOscilloscopeDisplay(QWidget):
         painter.drawText(center_x - dpi_manager.scale_size(8), 
                         self.height() - dpi_manager.scale_size(5), "0ms")
         
-        # Draw scale information in corners
+        # Draw scale information in corners - Smaller font size
         painter.setPen(QColor(100, 255, 255, 200))  # Cyan for scale info
-        font_small = QFont(FONTS['medium'], dpi_manager.scale_font_size(8))
+        font_small = QFont(FONTS['medium'], dpi_manager.scale_font_size(6))  # Reduced from 8 to 6
         painter.setFont(font_small)
         
         # Time scale info (bottom right) - format with appropriate units
