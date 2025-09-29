@@ -1550,6 +1550,10 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.Undo_Toggle_Button = ResponsiveStyledButton("UNDO", "undo")
         self.Undo_Toggle_Button.setToolTip("Undo Last Action (U)")
         
+        # CONFIG Button
+        self.Config_Toggle_Button = ResponsiveStyledButton("CONFIG", "config")
+        self.Config_Toggle_Button.setToolTip("Configuration Settings (C)")
+        
         # Add buttons to layout
         self.controlHorizontalLayout.addWidget(self.Stop_Run_Toggle_Button)
         self.controlHorizontalLayout.addWidget(self.Clear_Toggle_Button)
@@ -1557,6 +1561,7 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.controlHorizontalLayout.addWidget(self.Auto_Toggle_Button)
         self.controlHorizontalLayout.addWidget(self.Default_Toggle_Button)
         self.controlHorizontalLayout.addWidget(self.Undo_Toggle_Button)
+        self.controlHorizontalLayout.addWidget(self.Config_Toggle_Button)
         
     def create_menu_bar(self):
         """Create menu bar and actions"""
@@ -1711,6 +1716,9 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         
         if hasattr(self, 'Undo_Toggle_Button'):
             self.Undo_Toggle_Button.clicked.connect(self.undoLastAction)
+            
+            # Connect CONFIG button
+            self.Config_Toggle_Button.clicked.connect(self.openConfiguration)
         
         # Setup keyboard shortcuts for control panel buttons
         self.setup_control_button_shortcuts()
@@ -1749,6 +1757,10 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         if hasattr(self, 'Undo_Toggle_Button'):
             self.control_undo_shortcut = QShortcut(QKeySequence("U"), self)
             self.control_undo_shortcut.activated.connect(self.Undo_Toggle_Button.click)
+            
+            # CONFIG button shortcut
+            self.control_config_shortcut = QShortcut(QKeySequence("C"), self)
+            self.control_config_shortcut.activated.connect(self.Config_Toggle_Button.click)
     
     def update_xpos(self, channel_idx, dial):
         """Update X position for a channel using infinite dial"""

@@ -1925,10 +1925,10 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
                         self.setTimeWindowSize(0.01)  # 10ms window
                         print(f"🔄 SCROLLING: Auto-adjusted time window to 10ms for better visibility")
             
-            # Handle math channel data if present
-            if 'math' in channels_data:
+            # Handle math channel data if present AND math is enabled
+            if 'math' in channels_data and self.math_channel_enabled:
                 math_channel_data = channels_data['math']
-                print(f"🧮 DISPLAY: Processing math channel data")
+                print(f"🧮 DISPLAY: Processing math channel data (math enabled)")
 
                 if 'voltage_data' in math_channel_data and 'time_data' in math_channel_data:
                     voltage_data = math_channel_data['voltage_data']
@@ -1949,16 +1949,14 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
                         # Update math curve with positioned data
                         self.math_curve.setData(time_array, positioned_voltage)
 
-                        # Enable math channel if it's not already enabled
-                        if not self.math_channel_enabled:
-                            self.setMathChannelEnabled(True)
-
                         print(f"🧮 DISPLAY: Updated math curve with {len(voltage_data)} data points")
                         curves_updated = True
                     else:
                         print("🧮 DISPLAY: Math channel has no data")
                 else:
                     print("🧮 DISPLAY: Math channel missing voltage/time data")
+            elif 'math' in channels_data and not self.math_channel_enabled:
+                print("🧮 DISPLAY: Math channel data available but math is disabled - ignoring")
 
             # Update FFT if enabled and curves were updated
             if curves_updated and self.fft_enabled:

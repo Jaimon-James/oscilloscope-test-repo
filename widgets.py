@@ -663,8 +663,8 @@ class ResponsiveStyledButton(QPushButton):
             min_width = dpi_manager.scale_size(200)
             min_height = dpi_manager.scale_size(45)
         else:
-            min_width = dpi_manager.scale_size(90)
-            min_height = dpi_manager.scale_size(35)
+            min_width = dpi_manager.scale_size(70)  # Reduced from 90 to 70
+            min_height = dpi_manager.scale_size(28)  # Reduced from 35 to 28
         self.setMinimumSize(min_width, min_height)
         
         self.setStyleSheet(self.getButtonStyle())
