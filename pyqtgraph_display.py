@@ -2276,6 +2276,35 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         """Clear math channel data"""
         self.math_curve.setData([], [])
         print("🧮 MATH: Channel cleared")
+    
+    def clearDisplay(self):
+        """Clear all waveform displays without stopping acquisition"""
+        print("🧹 CLEAR: Clearing all waveform displays...")
+        
+        # Clear all channel curves
+        for ch in range(4):
+            if hasattr(self, 'channel_curves') and ch < len(self.channel_curves):
+                self.channel_curves[ch].setData([], [])
+                print(f"🧹 CLEAR: CH{ch+1} curve cleared")
+        
+        # Clear math channel if it exists
+        if hasattr(self, 'math_curve'):
+            self.math_curve.setData([], [])
+            print("🧹 CLEAR: Math channel cleared")
+        
+        # Clear FFT display if it exists
+        if hasattr(self, 'fft_curves'):
+            for ch in range(4):
+                if ch < len(self.fft_curves):
+                    self.fft_curves[ch].setData([], [])
+            print("🧹 CLEAR: FFT display cleared")
+        
+        # Force plot widget update
+        if hasattr(self, 'plot_widget'):
+            self.plot_widget.update()
+            print("🧹 CLEAR: Plot widget updated")
+        
+        print("✅ CLEAR: All displays cleared - acquisition continues running")
 
     def setMathChannelPosition(self, y_position):
         """Set math channel vertical position (in divisions)"""

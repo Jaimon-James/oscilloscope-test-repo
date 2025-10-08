@@ -1906,53 +1906,519 @@ class MainWindow(ResponsiveVirtualOscilloscope):
             self.Stop_Run_Toggle_Button.setText("STOP")
             self.is_running = True
             print(f"🟢 RESUMING PLOTTING & DATA ACQUISITION...")
-            
+
+            # Resume backend data acquisition
+            if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'timer') and not self.backend_manager.timer.isActive():
+                self.backend_manager.timer.start()
+                print("🟢 BACKEND: Data acquisition timer started")
+
             # Resume display plotting
             if hasattr(self, 'scope_display'):
                 if hasattr(self.scope_display, 'startAcquisition'):
                     self.scope_display.startAcquisition()
+                    print("🟢 DISPLAY: PyQtGraph acquisition started")
                 elif hasattr(self.scope_display, 'is_paused'):
                     self.scope_display.is_paused = False
                     if hasattr(self.scope_display, 'timer') and not self.scope_display.timer.isActive():
-                        self.scope_display.timer.start()
+                        self.scope_display.timer.start(50)
+                        print("🟢 DISPLAY: Responsive display timer started")
         else:
             # --- PAUSE ---
             self.Stop_Run_Toggle_Button.setText("RUN")
             self.is_running = False
-            print(f"🔴 PAUSING PLOTTING & DATA ACQUISITION...")
-            
+            print(f"⏸️ PAUSING PLOTTING & DATA ACQUISITION...")
+
+            # Pause backend data acquisition
+            if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'timer') and self.backend_manager.timer.isActive():
+                self.backend_manager.timer.stop()
+                print("⏸️ BACKEND: Data acquisition timer stopped")
+
             # Pause display plotting
             if hasattr(self, 'scope_display'):
                 if hasattr(self.scope_display, 'stopAcquisition'):
                     self.scope_display.stopAcquisition()
+                    print("⏸️ DISPLAY: PyQtGraph acquisition stopped")
                 elif hasattr(self.scope_display, 'is_paused'):
                     self.scope_display.is_paused = True
                     if hasattr(self.scope_display, 'timer') and self.scope_display.timer.isActive():
                         self.scope_display.timer.stop()
+                        print("⏸️ DISPLAY: Responsive display timer stopped")
     
     def clearDisplay(self):
-        """Clear the display"""
+        """Clear the display without stopping acquisition"""
+        print("🧹 CLEAR: Clear button pressed - clearing display...")
+        
+        # Clear the display using the display's clearDisplay method
         if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'clearDisplay'):
             self.scope_display.clearDisplay()
-        print("🧹 Display cleared")
+            print("🧹 CLEAR: Display cleared successfully")
+        else:
+            print("⚠️ CLEAR: Display object not found or missing clearDisplay method")
+        
+        # Update terminal display to reflect cleared state
+        if hasattr(self, 'updateTerminalDisplay'):
+            self.updateTerminalDisplay()
+            print("🧹 CLEAR: Terminal display updated")
+        
+        print("✅ CLEAR: Clear operation completed - acquisition continues running")
     
-    def toggleMeasurements(self):
-        """Toggle measurements display"""
-        if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'toggleMeasurements'):
-            self.scope_display.toggleMeasurements()
-        print("📊 Measurements toggled")
+    def toggleMeasure(self):
+        """Calculate and display measurements for all currently plotted channels"""
+        print("🔍 MEASURE button clicked - calculating measurements for all plotted channels")
+        
+        try:
+            # Get data directly from the display system (scope_display)
+            all_channel_measurements = {}
+            
+            if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'data_source_manager'):
+                # Get the current display data from the backend
+                try:
+                    display_data = self.scope_display.data_source_manager.get_display_data()
+                    channels_data = display_data.get('channels', {})
+                    
+                    print(f"🔍 Found {len(channels_data)} channels in display data")
+                    print(f"🔍 Available channels: {list(channels_data.keys())}")
+                    
+                    # Process each channel that has data
+                    for ch_key, channel_data in channels_data.items():
+                        if ch_key == 'math':  # Skip math channel for now
+                            continue
+
+                        # Convert channel key to index for display visibility check
+                        try:
+                            ch_idx = int(ch_key)  # ch_key should be 0, 1, 2, 3
+                        except (ValueError, TypeError):
+                            print(f"⚠️ Invalid channel key: {ch_key}")
+                            continue
+
+                        # CRITICAL FIX: Check if channel is visible in the plotting window
+                        is_visible_in_plot = False
+                        if hasattr(self.scope_display, 'channel_enabled') and ch_idx < len(self.scope_display.channel_enabled):
+                            is_visible_in_plot = self.scope_display.channel_enabled[ch_idx]
+
+                        # Get voltage and time data
+                        voltage_data = channel_data.get('voltage_data', [])
+                        time_data = channel_data.get('time_data', [])
+                        backend_enabled = channel_data.get('enabled', False)
+
+                        # Only measure channels that are BOTH backend-enabled AND visible in plot
+                        if backend_enabled and is_visible_in_plot and len(voltage_data) > 0:
+                            print(f"🔍 MEASURE: Processing CH{ch_idx+1} (visible in plot): {len(voltage_data)} voltage points")
+
+                            # Convert to numpy array for calculations
+                            import numpy as np
+                            voltage_array = np.array(voltage_data)
+                            time_array = np.array(time_data) if len(time_data) > 0 else None
+
+                            # Calculate measurements using the voltage data
+                            measurements = self.calculateMeasurementsFromVoltageData(voltage_array, time_array, ch_key)
+                            # CHANNEL DISPLAY FIX: Store with CH1-CH4 naming for user display
+                            all_channel_measurements[f'CH{ch_idx+1}'] = measurements
+
+                            print(f"✅ MEASURE: Measurements calculated for CH{ch_idx+1} (plotted channel):")
+                            print(f"   Vmax: {measurements['vmax']:.3f}V, Vmin: {measurements['vmin']:.3f}V")
+                            print(f"   Vpp: {measurements['vpp']:.3f}V, Vrms: {measurements['vrms']:.3f}V")
+                            print(f"   Frequency: {measurements['frequency']:.1f}Hz")
+                        else:
+                            # Provide detailed feedback about why channel was skipped
+                            if not backend_enabled:
+                                print(f"⚠️ MEASURE: CH{ch_idx+1} skipped - no data source assigned")
+                            elif not is_visible_in_plot:
+                                print(f"⚠️ MEASURE: CH{ch_idx+1} skipped - not visible in plot (use channel toggle button)")
+                            elif len(voltage_data) == 0:
+                                print(f"⚠️ MEASURE: CH{ch_idx+1} skipped - no voltage data available")
+                            else:
+                                print(f"⚠️ MEASURE: CH{ch_idx+1} skipped - unknown reason")
+                    
+                except Exception as e:
+                    print(f"❌ Error accessing display data: {e}")
+                    
+            # Update the terminal display with measurements
+            if all_channel_measurements:
+                self.updateMultiChannelMeasurements(all_channel_measurements)
+                print(f"✅ Multi-channel measurements displayed for {len(all_channel_measurements)} channels")
+            else:
+                print("⚠️ No plotted channels found - showing default measurements")
+                # Show message in terminal that no data is available
+                if hasattr(self, 'measurements_display') and self.measurements_display is not None:
+                    no_data_text = """MEASUREMENTS
+────────────────
+No channels with data
+found for measurement.
+
+Enable channels and
+ensure data is being
+plotted before clicking
+the measure button.
+────────────────"""
+                    self.measurements_display.setPlainText(no_data_text)  # Use setPlainText for QTextEdit
+                    self.measurements_display.update()
+                
+        except Exception as e:
+            print(f"❌ Error calculating measurements: {e}")
+            import traceback
+            traceback.print_exc()
+    
+    def calculateMeasurementsFromVoltageData(self, voltage_array, time_array, channel_key):
+        """Calculate signal measurements from voltage and time data arrays"""
+        try:
+            if voltage_array is None or len(voltage_array) == 0:
+                return {
+                    'vmax': 0.0, 'vmin': 0.0, 'vpp': 0.0, 
+                    'vrms': 0.0, 'vavg': 0.0, 'frequency': 0.0, 'amplitude': 0.0
+                }
+            
+            # Ensure voltage_array is a numpy array
+            import numpy as np
+            voltage_data = np.array(voltage_array).flatten()
+            
+            # Basic voltage measurements
+            vmax = float(np.max(voltage_data))
+            vmin = float(np.min(voltage_data))
+            vpp = vmax - vmin  # Peak-to-peak voltage
+            vavg = float(np.mean(voltage_data))  # Average voltage
+            vrms = float(np.sqrt(np.mean(voltage_data**2)))  # RMS voltage
+            amplitude = vpp / 2.0  # Amplitude (half of peak-to-peak)
+            
+            # Frequency calculation
+            frequency = 0.0
+            try:
+                if time_array is not None and len(time_array) > 1:
+                    # Use time array for accurate frequency calculation
+                    time_data = np.array(time_array).flatten()
+                    sampling_rate = 1.0 / (time_data[1] - time_data[0]) if len(time_data) > 1 else 1000000
+                else:
+                    # Default sampling rate if no time data
+                    sampling_rate = 1000000  # 1MHz default
+                
+                # Remove DC component for better frequency detection
+                voltage_ac = voltage_data - vavg
+                
+                # Find zero crossings (positive going)
+                zero_crossings = []
+                for i in range(1, len(voltage_ac)):
+                    if voltage_ac[i-1] <= 0 and voltage_ac[i] > 0:
+                        zero_crossings.append(i)
+                
+                # Calculate frequency from zero crossings
+                if len(zero_crossings) >= 2:
+                    # Calculate average period between zero crossings
+                    periods = []
+                    for i in range(1, len(zero_crossings)):
+                        period_samples = zero_crossings[i] - zero_crossings[i-1]
+                        period_time = period_samples / sampling_rate
+                        periods.append(period_time)
+                    
+                    if periods:
+                        avg_period = np.mean(periods)
+                        frequency = 1.0 / avg_period if avg_period > 0 else 0.0
+                
+                # Alternative frequency calculation using FFT for better accuracy
+                if frequency == 0.0 and len(voltage_data) > 32:
+                    try:
+                        # Apply window function to reduce spectral leakage
+                        windowed_data = voltage_ac * np.hanning(len(voltage_ac))
+                        
+                        # Compute FFT
+                        fft = np.fft.fft(windowed_data)
+                        freqs = np.fft.fftfreq(len(windowed_data), 1/sampling_rate)
+                        
+                        # Find peak frequency (ignore DC component)
+                        magnitude = np.abs(fft)
+                        positive_freqs = freqs[:len(freqs)//2]
+                        positive_magnitude = magnitude[:len(magnitude)//2]
+                        
+                        if len(positive_magnitude) > 1:
+                            # Find the frequency with maximum magnitude (excluding DC)
+                            peak_idx = np.argmax(positive_magnitude[1:]) + 1
+                            frequency = abs(positive_freqs[peak_idx])
+                    except:
+                        pass  # Fall back to zero crossing method
+                        
+            except Exception as e:
+                print(f"⚠️ Error calculating frequency for CH{channel_key}: {e}")
+                frequency = 0.0
+            
+            measurements = {
+                'vmax': vmax,
+                'vmin': vmin,
+                'vpp': vpp,
+                'vrms': vrms,
+                'vavg': vavg,
+                'frequency': frequency,
+                'amplitude': amplitude
+            }
+            
+            return measurements
+            
+        except Exception as e:
+            print(f"❌ Error in calculateMeasurementsFromVoltageData for CH{channel_key}: {e}")
+            return {
+                'vmax': 0.0, 'vmin': 0.0, 'vpp': 0.0, 
+                'vrms': 0.0, 'vavg': 0.0, 'frequency': 0.0, 'amplitude': 0.0
+            }
+    
+    def updateMultiChannelMeasurements(self, all_channel_measurements):
+        """Update terminal display with measurements from multiple channels"""
+        try:
+            # Store multi-channel measurements
+            self.multi_channel_measurements = all_channel_measurements
+            
+            # Create multi-channel measurements text
+            measurements_text = "MEASUREMENTS\n────────────────\n"
+            
+            # Add measurements for each channel (already using CH1-CH4 naming)
+            for channel_name, measurements in all_channel_measurements.items():
+                measurements_text += f"{channel_name}:\n"
+                measurements_text += f"  Vmax: {measurements['vmax']:.3f}V\n"
+                measurements_text += f"  Vmin: {measurements['vmin']:.3f}V\n"
+                measurements_text += f"  Vpp:  {measurements['vpp']:.3f}V\n"
+                measurements_text += f"  Vrms: {measurements['vrms']:.3f}V\n"
+                measurements_text += f"  Vavg: {measurements['vavg']:.3f}V\n"
+                measurements_text += f"  Amp:  {measurements['amplitude']:.3f}V\n"
+                measurements_text += f"  Freq: {measurements['frequency']:.1f}Hz\n"
+                measurements_text += "────────────────\n"
+            
+            # Update the measurements display directly
+            if hasattr(self, 'measurements_display') and self.measurements_display is not None:
+                self.measurements_display.setPlainText(measurements_text)  # Use setPlainText for QTextEdit
+                self.measurements_display.update()
+                # Auto-scroll to top to show latest measurements
+                cursor = self.measurements_display.textCursor()
+                cursor.movePosition(cursor.Start)
+                self.measurements_display.setTextCursor(cursor)
+                print(f"✅ Multi-channel measurements display updated (scrollable)")
+            
+            # Also update system display
+            self._updateSystemDisplay()
+            
+        except Exception as e:
+            print(f"❌ Error updating multi-channel measurements: {e}")
+    
+    def _updateSystemDisplay(self):
+        """Update the system display panel"""
+        try:
+            # Channel states based on scope display
+            ch1_state = "ENABLED" if (hasattr(self, 'scope_display') and self.scope_display.channel_enabled[0]) else "DISABLED"
+            ch2_state = "ENABLED" if (hasattr(self, 'scope_display') and self.scope_display.channel_enabled[1]) else "DISABLED"
+            ch3_state = "ENABLED" if (hasattr(self, 'scope_display') and self.scope_display.channel_enabled[2]) else "DISABLED"
+            ch4_state = "ENABLED" if (hasattr(self, 'scope_display') and self.scope_display.channel_enabled[3]) else "DISABLED"
+            
+            # Run state
+            run_state = "RUNNING" if (hasattr(self, 'is_running') and self.is_running) else "STOPPED"
+            
+            system_text = f"""SYSTEM STATUS
+─────────────────
+CPU:      45.2%
+MEM:      782MB
+TEMP:     42.3°C
+─────────────────
+CH1:      {ch1_state}
+CH2:      {ch2_state}
+CH3:      {ch3_state}
+CH4:      {ch4_state}
+─────────────────
+SAMP:   100MS/s
+BUFF:      1024
+─────────────────
+RUN:      {run_state}"""
+            
+            if hasattr(self, 'system_display') and self.system_display is not None:
+                self.system_display.setPlainText(system_text)
+                self.system_display.update()
+                
+        except Exception as e:
+            print(f"❌ Error updating system display: {e}")
     
     def autoSetup(self):
-        """Auto setup oscilloscope"""
-        if hasattr(self, 'autoSetup'):
-            super().autoSetup()
-        print("⚡ Auto setup triggered")
+        """Auto setup oscilloscope - sets time/div to 4.0 ms and voltage/div to 500 mV"""
+        print("⚡ AUTO: Auto setup triggered - setting time/div to 4.0 ms and voltage/div to 500 mV")
+        
+        # Set timebase to 4.0 ms per division
+        if hasattr(self, 'timebasedial') and hasattr(self, 'timebaserange'):
+            # For 4.0 ms: dial_value = 40, range = 0 (no multiplier)
+            self.timebasedial.setValue(40)  # 4.0 ms base
+            self.timebaserange.setValue(0)  # No range multiplier (x1)
+            print("⚡ AUTO: Timebase set to 4.0 ms/div")
+        
+        # Set voltage to 500 mV (0.5V) per division
+        if hasattr(self, 'voltagadivisondial') and hasattr(self, 'voltageDivisionSpinBox'):
+            # For 0.5V: use voltage_steps[2] = 0.5V with range multiplier 1.0
+            # dial_value = (2 / 9) * 100 = 22.22 ≈ 22
+            self.voltagadivisondial.setValue(50) #0.5V step
+            self.voltageDivisionSpinBox.setValue(0)  # Volts (not millivolts)
+            print("⚡ AUTO: Voltage set to 500 mV/div")
+        
+        # Update the display labels to show the new values
+        if hasattr(self, 'update_timebase_label'):
+            self.update_timebase_label()
+        if hasattr(self, 'update_voltage_label'):
+            self.update_voltage_label()
+        
+        # Update backend if available
+        if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'set_global_tdiv'):
+            # Convert 4.0 ms to seconds for backend
+            time_div_seconds = 4.0 / 1000.0  # 0.004 seconds
+            self.backend_manager.set_global_tdiv(time_div_seconds)
+            print(f"⚡ AUTO: Backend time division set to {time_div_seconds:.6f}s")
+        
+        # Update terminal display
+        if hasattr(self, 'updateTerminalDisplay'):
+            self.updateTerminalDisplay()
+        
+        print("✅ AUTO: Auto setup completed - time/div: 4.0 ms, voltage/div: 500 mV")
     
     def defaultSettings(self):
-        """Reset to default settings"""
-        if hasattr(self, 'defaultSettings'):
-            super().defaultSettings()
-        print("🔄 Default settings applied")
+        """Reset all controls to their default/off states"""
+        print("🔄 DEFAULT: Resetting all controls to default states...")
+        
+        # 1. Reset FFT Panel to OFF state
+        if hasattr(self, 'FFT_Toggle'):
+            self.FFT_Toggle.setChecked(False)
+            self.FFT_Toggle.setText("OFF")
+            self.fft_enabled = False
+            print("🔄 DEFAULT: FFT panel reset to OFF")
+            
+            # Hide FFT window in display
+            if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'hideFFTWindow'):
+                self.scope_display.hideFFTWindow()
+        
+        # 2. Reset FFT controls to default values
+        if hasattr(self, 'Channel_Selection'):
+            self.Channel_Selection.setCurrentText("None")
+        if hasattr(self, 'Mode_Selection'):
+            self.Mode_Selection.setCurrentText("Window")
+        if hasattr(self, 'Scaling_Selection'):
+            self.Scaling_Selection.setCurrentText("Scale")
+        
+        # 3. Reset Math Panel to OFF state
+        if hasattr(self, 'mathFunctionButton'):
+            self.mathFunctionButton.setChecked(False)
+            self.mathFunctionButton.setText("OFF")
+            self.math_enabled = False
+            self.math_update_needed = True
+            self.math_result_data = []
+            print("🔄 DEFAULT: Math panel reset to OFF")
+            
+            # Disable math in backend
+            if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'set_math_enabled'):
+                self.backend_manager.set_math_enabled(enabled=False)
+            
+            # Clear math channel display
+            if hasattr(self, 'scope_display'):
+                if hasattr(self.scope_display, 'clearMathChannel'):
+                    self.scope_display.clearMathChannel()
+        
+        # 4. Reset Math controls to default values
+        if hasattr(self, 'Operation_Selection'):
+            self.Operation_Selection.setCurrentText("+")
+        if hasattr(self, 'Channel_Source1'):
+            self.Channel_Source1.setCurrentText("Channel 1")
+        if hasattr(self, 'Channel_Source2'):
+            self.Channel_Source2.setCurrentText("Channel 2")
+        
+        # 5. Reset all Cursor Toggles to OFF
+        cursor_buttons = ['X1', 'X2', 'FFT_X', 'Y1', 'Y2', 'FFT_Y']
+        for button_name in cursor_buttons:
+            if hasattr(self, button_name):
+                button = getattr(self, button_name)
+                button.setChecked(False)
+                self.cursor_states[button_name] = False
+                
+                # Hide cursors in display
+                if hasattr(self, 'scope_display'):
+                    if hasattr(self.scope_display, 'cursors') and button_name in self.scope_display.cursors:
+                        cursor = self.scope_display.cursors[button_name]
+                        cursor.setVisible(False)
+        
+        print("🔄 DEFAULT: All cursors reset to OFF")
+        
+        # 6. Reset Console A (Cursor Panel) to default state
+        if hasattr(self, 'mode_dropdown'):
+            self.mode_dropdown.setCurrentText("None")
+            self.control_mode = "none"
+        if hasattr(self, 'action_dropdown'):
+            self.action_dropdown.setCurrentText("Reset")
+        if hasattr(self, 'control_knob_widget'):
+            self.control_knob_widget.setValue(0)
+        if hasattr(self, 'knob_value_label'):
+            self.knob_value_label.setText("None: No Control")
+        
+        # 7. Reset Trigger Panel to default state
+        if hasattr(self, 'Channel_Selection_2'):
+            self.Channel_Selection_2.setCurrentText("None")
+        if hasattr(self, 'Mode_Selection_2'):
+            self.Mode_Selection_2.setCurrentText("None")
+        if hasattr(self, 'Edge_Selection'):
+            self.Edge_Selection.setCurrentText("Rising Edge")
+        if hasattr(self, 'Trigger_Dial'):
+            self.Trigger_Dial.setValue(50)
+        if hasattr(self, 'trigger_value_label'):
+            self.trigger_value_label.setText("Trigger: 50.0%")
+        
+        # Disable trigger in backend
+        if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'toggle_global_trigger'):
+            self.backend_manager.toggle_global_trigger(False)
+        
+        print("🔄 DEFAULT: Trigger panel reset to default state")
+        
+        # 8. Reset all Channel Toggle Buttons to OFF
+        for i in range(4):
+            button_name = f"CH{i+1}_Toggle_Button"
+            if hasattr(self, button_name):
+                button = getattr(self, button_name)
+                button.setChecked(False)
+                
+                # Update display channel enabled state
+                if hasattr(self, 'scope_display'):
+                    self.scope_display.setChannelEnabled(i, False)
+        
+        print("🔄 DEFAULT: All channel buttons reset to OFF")
+        
+        # 9. Reset Timebase and Voltage to default values
+        if hasattr(self, 'timebasedial'):
+            self.timebasedial.setValue(25)  # Default 2.5ms
+        if hasattr(self, 'timebaserange'):
+            self.timebaserange.setValue(0)  # No multiplier
+        if hasattr(self, 'voltagadivisondial'):
+            self.voltagadivisondial.setValue(40)  # Default voltage
+        if hasattr(self, 'voltageDivisionSpinBox'):
+            self.voltageDivisionSpinBox.setValue(1)  # Default range
+        
+        # Update display labels
+        if hasattr(self, 'update_timebase_label'):
+            self.update_timebase_label()
+        if hasattr(self, 'update_voltage_label'):
+            self.update_voltage_label()
+        
+        print("🔄 DEFAULT: Timebase and voltage reset to default values")
+        
+        # 10. Clear measurements display
+        if hasattr(self, 'measurements_display') and self.measurements_display is not None:
+            default_measurements_text = """MEASUREMENTS
+────────────────
+Vmax:    0.000 V
+Vmin:    0.000 V
+Vpp:     0.000 V
+Vrms:    0.000 V
+Vavg:    0.000 V
+────────────────
+Freq:    0.000 Hz
+Amplitude: 0.000 V
+Duty:     50.0%
+────────────────"""
+            self.measurements_display.setPlainText(default_measurements_text)
+            self.measurements_display.update()
+        
+        # 11. Update terminal display
+        if hasattr(self, 'updateTerminalDisplay'):
+            self.updateTerminalDisplay()
+        
+        # 12. Reset cursor positions in display
+        if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'resetCursors'):
+            self.scope_display.resetCursors()
+        
+        print("✅ DEFAULT: All controls reset to default/off states")
     
     def undoLastAction(self):
         """Undo last action"""

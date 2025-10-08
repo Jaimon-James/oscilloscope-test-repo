@@ -2530,6 +2530,33 @@ class ResponsiveOscilloscopeDisplay(QWidget):
             
         print("Backend data integration disabled")
     
+    def clearDisplay(self):
+        """Clear all waveform displays without stopping acquisition"""
+        print("🧹 CLEAR: Clearing all waveform displays...")
+        
+        # Clear waveform data buffers
+        if hasattr(self, 'waveform_data'):
+            self.waveform_data = []
+            print("🧹 CLEAR: Waveform data buffer cleared")
+        
+        # Clear channel data
+        if hasattr(self, 'channel_data'):
+            for ch in range(4):
+                if ch < len(self.channel_data):
+                    self.channel_data[ch] = []
+            print("🧹 CLEAR: Channel data cleared")
+        
+        # Clear FFT data if it exists
+        if hasattr(self, 'fft_data'):
+            for ch in range(4):
+                if ch < len(self.fft_data):
+                    self.fft_data[ch] = []
+            print("🧹 CLEAR: FFT data cleared")
+        
+        # Force widget update
+        self.update()
+        print("✅ CLEAR: All displays cleared - acquisition continues running")
+    
     def setBackendData(self, channel_data_dict):
         """
         Set real channel data from backend
