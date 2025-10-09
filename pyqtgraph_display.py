@@ -1038,12 +1038,9 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         pass
     
     def updateViewRange(self):
-        """Update the view range based on time and voltage divisions with safety limits"""
-        # Calculate time range (horizontal) with safety limits
+        """Update the view range based on time and voltage divisions - now allows infinite panning"""
+        # Calculate time range (horizontal) - removed safety limits for infinite panning
         time_range = self.horizontal_divisions * self.time_div / 1000.0  # Convert ms to seconds
-        
-        # Apply safety limits to prevent extreme zoom-out that causes crashes
-        time_range = max(0.001, min(time_range, 1000.0))  # Limit between 1ms and 1000s
         
         # Calculate voltage range (vertical) - use maximum voltage division for proper scaling
         enabled_voltage_divs = [self.voltage_div[i] for i in range(4) if self.channel_enabled[i]]
@@ -1054,13 +1051,14 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             max_voltage_div = max(self.voltage_div)
             voltage_range = self.vertical_divisions * max_voltage_div
         
-        # Apply safety limits to voltage range
-        voltage_range = max(0.001, min(voltage_range, 1000.0))  # Limit between 1mV and 1000V
-        
         # Set view range with proper oscilloscope scaling and NO padding to prevent auto-ranging
         self.plot_widget.setXRange(0, time_range, padding=0)  # No padding to prevent auto-ranging
         print(f"📊 VIEW: X axis set to [0, {time_range:.3f}s]")
         self.plot_widget.setYRange(-voltage_range/2, voltage_range/2, padding=0)  # No padding to prevent auto-ranging
+        
+        # INFINITE PANNING: Set very large limits to allow unrestricted panning
+        view_box = self.plot_widget.getPlotItem().getViewBox()
+        view_box.setLimits(xMin=-1e12, xMax=1e12, yMin=-1e12, yMax=1e12)  # Effectively infinite limits
         
         # Update tick spacing based on current divisions with safety limits
         left_axis = self.plot_widget.getAxis('left')
@@ -1085,6 +1083,11 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         
         # Update axis labels with appropriate units
         self.updateAxisLabels()
+    
+    def resetToDivisions(self):
+        """Reset view to current division settings - useful for data-focused view after infinite panning"""
+        print("🔄 RESET: Returning to division-based view")
+        self.updateViewRange()
     
     def focusOnDataArea(self):
         """Focus the graph on the actual data area to prevent crashes and improve visibility"""
@@ -1189,15 +1192,9 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
                 x_span = x_range[1] - x_range[0]
                 y_span = y_range[1] - y_range[0]
                 
-                # Safety checks for extreme values
+                # Basic validation for invalid ranges only - removed extreme zoom limits for infinite panning
                 if x_span <= 0 or y_span <= 0:
                     raise ValueError("Invalid span values")
-                
-                if x_span > 1e6 or y_span > 1e6:  # Prevent extreme zoom-out
-                    raise ValueError("Extreme zoom-out detected")
-                
-                if x_span < 1e-12 or y_span < 1e-12:  # Prevent extreme zoom-in
-                    raise ValueError("Extreme zoom-in detected")
                 
             except Exception as range_error:
                 print(f"⚠️ RANGE VALIDATION ERROR: {range_error}")

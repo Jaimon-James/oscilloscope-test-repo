@@ -59,7 +59,7 @@ class AboutDialog(QDialog):
         layout.addLayout(title_layout)
         
         # Version and description
-        version_label = QLabel("Version 3.1")
+        version_label = QLabel("Version 4.0")
         version_label.setAlignment(Qt.AlignCenter)
         version_label.setStyleSheet("""
             QLabel {
@@ -205,7 +205,7 @@ class AboutDialog(QDialog):
         
         about_content = """
 <h2 style="color: #2E86AB;"> Keltron Virtual Oscilloscope</h2>
-<p><strong>Version:</strong> 3.0</p>
+<p><strong>Version:</strong> 4.0</p>
 <p><strong>Developer:</strong> Keltron Development Team</p>
 <p><strong>Description:</strong> Professional digital oscilloscope software with advanced measurement capabilities.</p>
 
@@ -228,10 +228,10 @@ class AboutDialog(QDialog):
 <li><strong>M</strong> - Toggle measurements</li>
 <li><strong>A</strong> - Auto setup</li>
 <li><strong>D</strong> - Default settings</li>
-<li><strong>U</strong> - Undo last action</li>
 <li><strong>C</strong> - Configuration</li>
 <li><strong>1-4</strong> - Toggle channels 1-4</li>
 <li><strong>Shift+M</strong> - Toggle Math Function Shift+M</li>
+<li><strong>Shift+F</strong> -  Toggel FFT Function Shift+F</li>
 </ul>
 
 <h3 style="color: #4169E1;">Support:</h3>

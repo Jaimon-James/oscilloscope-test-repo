@@ -517,9 +517,6 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         # Edit Menu
         edit_menu = menubar.addMenu('Edit')
         
-        undo_action = edit_menu.addAction('Undo')
-        undo_action.setShortcut('Ctrl+Z')
-        undo_action.triggered.connect(self.undoLastAction)
         
         edit_menu.addSeparator()
 
@@ -2303,8 +2300,6 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         default_btn = ResponsiveStyledButton("DEFAULT", "default")
         default_btn.clicked.connect(self.defaultSettings)
 
-        undo_btn = ResponsiveStyledButton("UNDO", "undo")
-        undo_btn.clicked.connect(self.undoLastAction)
 
         config_btn = ResponsiveStyledButton("CONFIG", "config")
         config_btn.clicked.connect(self.openConfig)
@@ -2314,11 +2309,10 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         buttons_layout.addWidget(measure_btn)
         buttons_layout.addWidget(auto_btn)
         buttons_layout.addWidget(default_btn)
-        buttons_layout.addWidget(undo_btn)
         buttons_layout.addWidget(config_btn)
 
-        # Add keyboard shortcuts for buttons (Q to U)
-        self.setupButtonShortcuts(clear_btn, measure_btn, auto_btn, default_btn, undo_btn, config_btn)
+        # Add keyboard shortcuts for buttons (Q to T)
+        self.setupButtonShortcuts(clear_btn, measure_btn, auto_btn, default_btn, config_btn)
         
         button_padding = dpi_manager.get_scaled_margins(8)
         buttons_widget.setStyleSheet(f"""
@@ -2441,7 +2435,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         self.dumpObjectTree()  # Prints full hierarchy to console
         print("==================\n")
 
-    def setupButtonShortcuts(self, clear_btn, measure_btn, auto_btn, default_btn, undo_btn, config_btn):
+    def setupButtonShortcuts(self, clear_btn, measure_btn, auto_btn, default_btn, config_btn):
         """Setup keyboard shortcuts for main control buttons"""
         # Q - Run/Stop (trigger button click to maintain state consistency)
         self.run_stop_shortcut = QShortcut(QKeySequence("S"), self)
@@ -2463,9 +2457,6 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         self.default_shortcut = QShortcut(QKeySequence("D"), self)
         self.default_shortcut.activated.connect(self.defaultSettings)
 
-        # Y - Undo
-        self.undo_shortcut = QShortcut(QKeySequence("U"), self)
-        self.undo_shortcut.activated.connect(self.undoLastAction)
 
         # U - Config
         self.config_shortcut = QShortcut(QKeySequence("C"), self)
@@ -2481,7 +2472,6 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         measure_btn.setToolTip("Toggle Measurements (M)")
         auto_btn.setToolTip("Auto Setup (A)")
         default_btn.setToolTip("Default Settings (D)")
-        undo_btn.setToolTip("Undo Last Action (U)")
         config_btn.setToolTip("Configuration (C)")
 
         print("🎹 SHORTCUTS: Button keyboard shortcuts initialized (including Shift+M for Math)")
@@ -4549,10 +4539,6 @@ the measure button.
             
         self.updateTerminalDisplay()
     
-    def undoLastAction(self):
-        """Undo the last action"""
-        # Implement undo functionality
-        pass
     
     def openConfig(self):
         """Open configuration dialog"""

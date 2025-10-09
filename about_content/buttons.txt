@@ -9,8 +9,8 @@ RUN/STOP BUTTON (S):
 • Essential for starting/stopping measurements
 
 CLEAR BUTTON (R):
-• Clears all waveform data from display
-• Resets measurement history
+• Clears all the measurements done
+• Resets the measurement display panel
 • Useful for starting fresh measurements
 • Does not affect settings or configuration
 
@@ -28,15 +28,9 @@ AUTO BUTTON (A):
 
 DEFAULT BUTTON (D):
 • Resets all settings to factory defaults
-• Restores original timebase, voltage, and trigger settings
+• Resets everything to it's default state like when the application is launched.
 • Clears any custom configurations
 • Provides clean starting point
-
-UNDO BUTTON (U) (set for Version 4.0):
-• Undoes the last performed action
-• Restores previous state
-• Currently supports basic undo operations
-• Planned for enhanced undo/redo functionality
 
 CONFIG BUTTON (C):
 • Opens configuration dialog
@@ -44,4 +38,4 @@ CONFIG BUTTON (C):
 • Configure channel assignments and properties
 • Essential for connecting to external devices
 
-All buttons include tooltips showing their keyboard shortcuts for quick access(set for Version 4.0)
+All buttons include tooltips showing their keyboard shortcuts for quick access

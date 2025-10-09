@@ -1546,10 +1546,6 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.Default_Toggle_Button = ResponsiveStyledButton("DEFAULT", "default")
         self.Default_Toggle_Button.setToolTip("Default Settings (D)")
         
-        # UNDO Button
-        self.Undo_Toggle_Button = ResponsiveStyledButton("UNDO", "undo")
-        self.Undo_Toggle_Button.setToolTip("Undo Last Action (U)")
-        
         # CONFIG Button
         self.Config_Toggle_Button = ResponsiveStyledButton("CONFIG", "config")
         self.Config_Toggle_Button.setToolTip("Configuration Settings (C)")
@@ -1560,7 +1556,6 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.controlHorizontalLayout.addWidget(self.Measure_Toggle_Button)
         self.controlHorizontalLayout.addWidget(self.Auto_Toggle_Button)
         self.controlHorizontalLayout.addWidget(self.Default_Toggle_Button)
-        self.controlHorizontalLayout.addWidget(self.Undo_Toggle_Button)
         self.controlHorizontalLayout.addWidget(self.Config_Toggle_Button)
         
     def create_menu_bar(self):
@@ -1714,53 +1709,118 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         if hasattr(self, 'Default_Toggle_Button'):
             self.Default_Toggle_Button.clicked.connect(self.defaultSettings)
         
-        if hasattr(self, 'Undo_Toggle_Button'):
-            self.Undo_Toggle_Button.clicked.connect(self.undoLastAction)
-            
-            # Connect CONFIG button
+        # Connect CONFIG button
+        if hasattr(self, 'Config_Toggle_Button'):
             self.Config_Toggle_Button.clicked.connect(self.openConfiguration)
         
         # Setup keyboard shortcuts for control panel buttons
         self.setup_control_button_shortcuts()
+        
+        # Setup keyboard shortcuts for channel toggle buttons
+        self.setup_channel_button_shortcuts()
+        
+        # Setup keyboard shortcuts for FFT and Math buttons
+        self.setup_fft_math_shortcuts()
     
     def setup_control_button_shortcuts(self):
         """Setup keyboard shortcuts for control panel buttons to match existing oscilloscope behavior"""
         from PyQt5.QtWidgets import QShortcut
         from PyQt5.QtGui import QKeySequence
         
+        # Override parent class shortcuts to connect to our new buttons
         # S - Run/Stop (trigger button click to maintain state consistency)
         if hasattr(self, 'Stop_Run_Toggle_Button'):
+            # Remove parent shortcut if it exists
+            if hasattr(self, 'run_stop_shortcut'):
+                self.run_stop_shortcut.setEnabled(False)
             self.control_run_stop_shortcut = QShortcut(QKeySequence("S"), self)
             self.control_run_stop_shortcut.activated.connect(self.Stop_Run_Toggle_Button.click)
         
         # R - Clear
         if hasattr(self, 'Clear_Toggle_Button'):
+            # Remove parent shortcut if it exists
+            if hasattr(self, 'clear_shortcut'):
+                self.clear_shortcut.setEnabled(False)
             self.control_clear_shortcut = QShortcut(QKeySequence("R"), self)
             self.control_clear_shortcut.activated.connect(self.Clear_Toggle_Button.click)
         
         # M - Measure
         if hasattr(self, 'Measure_Toggle_Button'):
+            # Remove parent shortcut if it exists
+            if hasattr(self, 'measure_shortcut'):
+                self.measure_shortcut.setEnabled(False)
             self.control_measure_shortcut = QShortcut(QKeySequence("M"), self)
             self.control_measure_shortcut.activated.connect(self.Measure_Toggle_Button.click)
         
         # A - Auto
         if hasattr(self, 'Auto_Toggle_Button'):
+            # Remove parent shortcut if it exists
+            if hasattr(self, 'auto_shortcut'):
+                self.auto_shortcut.setEnabled(False)
             self.control_auto_shortcut = QShortcut(QKeySequence("A"), self)
             self.control_auto_shortcut.activated.connect(self.Auto_Toggle_Button.click)
         
         # D - Default
         if hasattr(self, 'Default_Toggle_Button'):
+            # Remove parent shortcut if it exists
+            if hasattr(self, 'default_shortcut'):
+                self.default_shortcut.setEnabled(False)
             self.control_default_shortcut = QShortcut(QKeySequence("D"), self)
             self.control_default_shortcut.activated.connect(self.Default_Toggle_Button.click)
         
-        # U - Undo
-        if hasattr(self, 'Undo_Toggle_Button'):
-            self.control_undo_shortcut = QShortcut(QKeySequence("U"), self)
-            self.control_undo_shortcut.activated.connect(self.Undo_Toggle_Button.click)
-            
-            # CONFIG button shortcut
+        # C - Config
+        if hasattr(self, 'Config_Toggle_Button'):
+            # Remove parent shortcut if it exists
+            if hasattr(self, 'config_shortcut'):
+                self.config_shortcut.setEnabled(False)
             self.control_config_shortcut = QShortcut(QKeySequence("C"), self)
             self.control_config_shortcut.activated.connect(self.Config_Toggle_Button.click)
+    
+    def setup_channel_button_shortcuts(self):
+        """Setup keyboard shortcuts for channel toggle buttons (1-4)"""
+        from PyQt5.QtWidgets import QShortcut
+        from PyQt5.QtGui import QKeySequence
+        
+        # Channel toggle button shortcuts (1-4)
+        for i in range(4):
+            button_name = f"CH{i+1}_Toggle_Button"
+            if hasattr(self, button_name):
+                button = getattr(self, button_name)
+                shortcut_key = str(i+1)  # "1", "2", "3", "4"
+                shortcut_name = f"channel_{i+1}_shortcut"
+                
+                # Create shortcut and connect to button click
+                shortcut = QShortcut(QKeySequence(shortcut_key), self)
+                shortcut.activated.connect(button.click)
+                setattr(self, shortcut_name, shortcut)
+                
+                print(f"🔗 Channel {i+1} shortcut: {shortcut_key} -> {button_name}")
+    
+    def setup_fft_math_shortcuts(self):
+        """Setup keyboard shortcuts for FFT and Math toggle buttons"""
+        from PyQt5.QtWidgets import QShortcut
+        from PyQt5.QtGui import QKeySequence
+        
+        # SHIFT+M - Math toggle button
+        if hasattr(self, 'mathFunctionButton'):
+            # Remove parent shortcut if it exists
+            if hasattr(self, 'math_toggle_shortcut'):
+                self.math_toggle_shortcut.setEnabled(False)
+            self.math_shortcut = QShortcut(QKeySequence("Shift+M"), self)
+            self.math_shortcut.activated.connect(self.mathFunctionButton.click)
+            print("🔗 Math shortcut: Shift+M -> mathFunctionButton")
+        
+        # SHIFT+F - FFT toggle button
+        if hasattr(self, 'FFT_Toggle'):
+            self.fft_shortcut = QShortcut(QKeySequence("Shift+F"), self)
+            self.fft_shortcut.activated.connect(self.FFT_Toggle.click)
+            print("🔗 FFT shortcut: Shift+F -> FFT_Toggle")
+    
+    def setupButtonShortcuts(self, clear_btn, measure_btn, auto_btn, default_btn, config_btn):
+        """Override parent setupButtonShortcuts to prevent conflicts with our new shortcuts"""
+        # Don't call parent method - we handle shortcuts in our own methods
+        print("🔗 SHORTCUTS: Overriding parent setupButtonShortcuts to prevent conflicts")
+        pass
     
     def update_xpos(self, channel_idx, dial):
         """Update X position for a channel using infinite dial"""
@@ -2419,10 +2479,6 @@ Duty:     50.0%
             self.scope_display.resetCursors()
         
         print("✅ DEFAULT: All controls reset to default/off states")
-    
-    def undoLastAction(self):
-        """Undo last action"""
-        print("↩️ Undo last action")
     
     def openConfiguration(self):
         """Open configuration dialog"""
