@@ -23,6 +23,14 @@ class AboutDialog(QDialog):
         dialog_height = dpi_manager.scale_size(600)
         self.resize(dialog_width, dialog_height)
         
+        # Set background to match main UI
+        self.setStyleSheet("""
+            QDialog {
+                background: #ACAEAE;
+                color: rgba(40, 40, 40, 0.95);
+            }
+        """)
+        
         # Center the dialog
         if parent:
             parent_geo = parent.geometry()

@@ -18,6 +18,7 @@ include_files = [
     "pyqtgraph_display.py",
     "utils.py",
     "widgets.py",
+    "layout_generated.py",
 
     # UI and documentation
     "about_dialog.py",
@@ -25,12 +26,7 @@ include_files = [
     "keltron-Logo.ico",
 
     # Font resources (critical for UI)
-    "Funnel_Display/",
-
-    
-
-    # Documentation
-    "README_About_Dialog.md"
+    "Funnel_Display/"
 ]
 
 # Packages and dependencies used by the application
@@ -85,16 +81,16 @@ build_exe_options = {
 base = "Win32GUI" if sys.platform == "win32" else None
 
 setup(
-    name="KVOA",
-    version="3.0",
-    description="Keltron Virtual Oscilloscope Application",
+    name="KVO",
+    version="4.0",
+    description="Keltron Virtual Oscilloscope ",
     author="KELTRON",
     options={"build_exe": build_exe_options},
     executables=[
         Executable(
-            "main.py",
+            "layout_generated.py",
             base=base,
-            target_name="KVOA.exe",
+            target_name="KVO.exe",
             icon="Keltron-Logo.ico",  # Use the custom oscilloscope icon
             copyright="© 2025 KELTRON"
         )
