@@ -2,45 +2,772 @@
 # -*- coding: utf-8 -*-
 
 """
-Generated Python UI file from layout.ui
-This file contains the main window layout for the Oscilloscope application.
-Updated to match the new vertical/horizontal layout structure.
-Integrated with existing main.py functionality.
+Main application window and entry point for the Keltroscope Virtual Oscilloscope.
+Contains the main application window and startup logic.
+This file has been refactored to be standalone without inheriting from main.py
 """
 
 import sys
 import os
+import json
+import time
+import numpy as np
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
-                            QHBoxLayout, QGridLayout, QFrame, QGraphicsView,
-                            QGroupBox, QSpinBox, QDial, QComboBox, QPushButton,
-                            QLabel, QRadioButton, QCheckBox, QMenuBar, QStatusBar, QMenu, 
-                            QAction, QProgressBar, QSpacerItem, QSizePolicy, QTextEdit)
-from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtGui import QFont
+                             QHBoxLayout, QLabel, QComboBox, QPushButton, QSizePolicy, QScrollArea, QTextEdit, QShortcut, QSplitter,
+                             QGridLayout, QFrame, QGraphicsView, QGroupBox, QSpinBox, QDial, QRadioButton, QCheckBox, 
+                             QMenuBar, QStatusBar, QMenu, QAction, QProgressBar, QSpacerItem)
+from PyQt5.QtCore import Qt, QTimer, pyqtSignal
+from PyQt5.QtGui import (QGuiApplication, QKeySequence, QIcon, QFont)
 
-# Import the existing main application class
-from main import ResponsiveVirtualOscilloscope
+# Import the AbletonKnob from ab_knob.py
+from ab_knob import AbletonKnob
+
+# Import modular components
+from utils import dpi_manager, FONTS, load_fonts, initialize_fonts
+from widgets import ( BipolarKnob, BipolarControlWidget, 
+                     ResponsiveStyledButton, KnobWithControlsWidget)
+from display import ResponsiveOscilloscopeDisplay, ultra_thread_manager
+from pyqtgraph_display import PyQtGraphOscilloscopeDisplay
 
 
-class MainWindow(ResponsiveVirtualOscilloscope):
+class InfiniteRotationDial(QDial):
+    """
+    Advanced infinite rotation dial with acceleration and visual feedback
+    Extends PyQt5's QDial widget with professional oscilloscope-style controls
+    """
+    valueChanged = pyqtSignal(float)
+    
+    def __init__(self, size=60, channel_idx=0, axis='x', parent=None):
+        super().__init__(parent)
+        
+        # Basic Properties
+        self.channel_idx = channel_idx
+        self.axis = axis  # 'x' or 'y'
+        self.setRange(0, 360)
+        self.setValue(180)  # Start at middle position
+        self.setWrapping(True)  # Enable infinite rotation
+        self.setNotchesVisible(True)
+        self.setFixedSize(size, size)
+        
+        # Advanced Rotation Features
+        self.accumulated_value = 0.0  # Total rotation beyond 360-degree cycles
+        self.last_value = 180  # Last dial value for delta calculation
+        self.rotation_speed = 0.0  # Current rotation speed
+        self.acceleration = 1.0  # Current acceleration multiplier (1.0x to 5.0x)
+        
+        # Mouse Interaction Features
+        self.mouse_press_time = 0
+        self.last_mouse_time = 0
+        self.mouse_pressed = False
+        
+        # Visual Feedback Features
+        self.flash_timer = QTimer()
+        self.flash_timer.setSingleShot(True)
+        self.flash_timer.timeout.connect(self.end_flash)
+        self.is_flashing = False
+        self.original_style = ""
+        
+        # Performance Features
+        self.update_timer = QTimer()
+        self.update_timer.setSingleShot(True)
+        self.update_timer.timeout.connect(self.reset_acceleration)
+        
+        # Connect signals - use the built-in QDial signal to avoid conflicts
+        super(InfiniteRotationDial, self).valueChanged.connect(self.on_value_changed)
+        
+        # Set initial style
+        self.setup_visual_style()
+    
+    def setup_visual_style(self):
+        """Setup the visual style for the dial"""
+        self.original_style = f"""
+            QDial {{
+                background-color: #2A2A2A;
+                border: 2px solid #404040;
+                border-radius: {self.width()//2}px;
+            }}
+            QDial::groove {{
+                background: #404040;
+                border: 1px solid #2A2A2A;
+                border-radius: {self.width()//2}px;
+            }}
+            QDial::handle {{
+                background: #FF6B35;
+                border: 2px solid #FFFFFF;
+                border-radius: 8px;
+                width: 16px;
+                height: 16px;
+            }}
+        """
+        self.setStyleSheet(self.original_style)
+    
+    def mousePressEvent(self, event):
+        """Handle mouse press events"""
+        if event.button() == Qt.LeftButton:
+            self.mouse_pressed = True
+            self.mouse_press_time = time.time()
+            self.last_mouse_time = self.mouse_press_time
+            self.trigger_flash()
+        super().mousePressEvent(event)
+    
+    def mouseMoveEvent(self, event):
+        """Handle mouse move events with acceleration"""
+        if self.mouse_pressed:
+            current_time = time.time()
+            time_delta = current_time - self.last_mouse_time
+            
+            if time_delta > 0:
+                # Calculate acceleration based on mouse speed
+                mouse_delta = abs(event.pos().x() - self.lastMousePos.x()) if hasattr(self, 'lastMousePos') else 0
+                self.rotation_speed = mouse_delta / time_delta if time_delta > 0 else 0
+                
+                # Apply acceleration (1.0x to 5.0x based on speed)
+                self.acceleration = min(5.0, max(1.0, 1.0 + (self.rotation_speed * 0.1)))
+                
+                # Reset acceleration timer
+                self.update_timer.stop()
+                self.update_timer.start(100)  # 100ms timeout
+                
+                self.last_mouse_time = current_time
+            
+            self.lastMousePos = event.pos()
+        super().mouseMoveEvent(event)
+    
+    def mouseReleaseEvent(self, event):
+        """Handle mouse release events"""
+        if event.button() == Qt.LeftButton:
+            self.mouse_pressed = False
+            self.end_flash()
+        super().mouseReleaseEvent(event)
+    
+    def on_value_changed(self, value):
+        """Handle value changes with infinite rotation logic"""
+        # Calculate delta from last value
+        delta = value - self.last_value
+        
+        # Handle wraparound cases
+        if delta > 180:
+            delta -= 360
+        elif delta < -180:
+            delta += 360
+        
+        # Apply acceleration
+        accelerated_delta = delta * self.acceleration
+        
+        # Update accumulated value
+        self.accumulated_value += accelerated_delta
+        
+        # Emit the accumulated value
+        self.valueChanged.emit(self.accumulated_value)
+        
+        # Update last value
+        self.last_value = value
+        
+        # Visual feedback
+        if abs(accelerated_delta) > 5:  # Significant movement
+            self.trigger_flash()
+    
+    def trigger_flash(self):
+        """Trigger visual flash feedback"""
+        if not self.is_flashing:
+            self.is_flashing = True
+            flash_style = f"""
+                QDial {{
+                    background-color: #FF6B35;
+                    border: 2px solid #FFFFFF;
+                    border-radius: {self.width()//2}px;
+                }}
+                QDial::groove {{
+                    background: #FF8C42;
+                    border: 1px solid #FFFFFF;
+                    border-radius: {self.width()//2}px;
+                }}
+                QDial::handle {{
+                    background: #FFFFFF;
+                    border: 2px solid #FF6B35;
+                    border-radius: 8px;
+                    width: 16px;
+                    height: 16px;
+                }}
+            """
+            self.setStyleSheet(flash_style)
+            self.flash_timer.start(50)  # 50ms flash duration
+    
+    def end_flash(self):
+        """End visual flash feedback"""
+        self.is_flashing = False
+        self.setStyleSheet(self.original_style)
+    
+    def reset_acceleration(self):
+        """Reset acceleration to default"""
+        self.acceleration = 1.0
+        self.rotation_speed = 0.0
+    
+    def get_accumulated_value(self):
+        """Get the accumulated rotation value"""
+        return self.accumulated_value
+    
+    def reset_accumulated_value(self):
+        """Reset the accumulated rotation value"""
+        self.accumulated_value = 0.0
+        self.last_value = 180
+        self.setValue(180)
+    
+    def set_accumulated_value(self, value):
+        """Set the accumulated rotation value"""
+        self.accumulated_value = value
+    
+    def test_dial(self):
+        """Test method for debugging"""
+        print(f"Dial {self.channel_idx}-{self.axis}: accumulated={self.accumulated_value:.2f}")
+
+
+class CustomQDialKnob(QDial):
+    """Custom QDial-based knob that maintains AbletonKnob interface"""
+    valueChanged = pyqtSignal(float)
+    
+    def __init__(self, size=70, min_val=0, max_val=100, initial_val=55, label="", unit=""):
+        super().__init__()
+        self.min_val = min_val
+        self.max_val = max_val
+        self.label = label
+        self.unit = unit
+        
+        # Set QDial properties
+        self.setRange(int(min_val), int(max_val))
+        self.setValue(int(initial_val))
+        self.setNotchesVisible(True)
+        self.setWrapping(False)
+        
+        # Set size
+        self.setFixedSize(size, size)
+        
+        # Style the QDial to match Ableton theme
+        self.setStyleSheet(f"""
+            QDial {{
+                background-color: #ACAEAE;
+                border: 2px solid #2A2A2A;
+                border-radius: {size//2}px;
+            }}
+            QDial::groove {{
+                background: #8C8C8C;
+                border: 1px solid #2A2A2A;
+                border-radius: {size//2}px;
+            }}
+            QDial::handle {{
+                background: #FF6B35;
+                border: 2px solid #FFFFFF;
+                border-radius: 8px;
+                width: 12px;
+                height: 12px;
+            }}
+        """)
+        
+        # Connect value change signal
+        self.valueChanged.connect(self._onValueChanged)
+    
+    def _onValueChanged(self, value):
+        """Handle value changes and emit normalized signal"""
+        normalized_value = (value - self.min_val) / (self.max_val - self.min_val)
+        self.valueChanged.emit(normalized_value)
+    
+    def set_value(self, value):
+        """Set the knob value (maintains AbletonKnob interface)"""
+        self.setValue(int(value))
+    
+    def get_value(self):
+        """Get the current knob value (maintains AbletonKnob interface)"""
+        return self.value()
+
+
+class UpdateThrottler:
+    """ANTI-FLICKERING: Throttles UI updates at 30 FPS for smooth performance without overload"""
+    def __init__(self, delay_ms=33):  # 30 FPS (33ms) - optimal balance
+        self.timer = QTimer()
+        self.timer.setSingleShot(True)
+        self.delay_ms = delay_ms
+        self.pending_update = False
+        self.callback = None
+        
+    def throttle_call(self, callback):
+        """Throttle callback to prevent excessive calls"""
+        self.callback = callback
+        if not self.pending_update:
+            self.pending_update = True
+            self.timer.timeout.connect(self._execute_update)
+            self.timer.start(self.delay_ms)
+    
+    def _execute_update(self):
+        """Execute the pending update"""
+        if self.callback:
+            self.callback()
+        self.pending_update = False
+        self.timer.timeout.disconnect()
+
+
+class MainWindow(QMainWindow):
     def __init__(self):
-        # Initialize the parent class (ResponsiveVirtualOscilloscope) first
+        # Initialize the parent class (QMainWindow) first
         super().__init__()
         
-        # Override the window title
-        self.setWindowTitle("Oscilloscope - Main Window")
+        # Set window title
+        self.setWindowTitle("Keltron Virtual Oscilloscope")
         
-        # Replace the existing UI with our new layout
-        self.setup_new_ui()
+        # CRITICAL: Initialize fonts first
+        initialize_fonts()
+        print("DEBUG: Application initialized with fonts")
         
-        # Connect all the controls to the existing backend functionality
-        self.connect_controls_to_backend()
+        # Initialize core attributes
+        self.is_running = False
+        self.multi_channel_measurements = {}
+        self.terminal_batch_buffer = {"terminal": [], "measurements": [], "system": []}
         
-        # Initialize new discrete voltage system
+        # Initialize measurement attributes
+        self.current_measurements = {
+            'vmax': 0.0, 'vmin': 0.0, 'vpp': 0.0, 'vrms': 0.0, 'vavg': 0.0,
+            'frequency': 0.0, 'amplitude': 0.0
+        }
+        
+        # Initialize FFT and Math states
+        self.fft_enabled = False
+        self.math_enabled = False
+        
+        # Initialize throttler for UI updates
+        self.update_throttler = UpdateThrottler()
+        
+        # ANTI-FLICKERING: Synchronized update system for smooth plotting
+        self.MASTER_UPDATE_INTERVAL = 33  # 30 FPS - optimal for smooth plotting without overload
+        self.display_throttler = UpdateThrottler(self.MASTER_UPDATE_INTERVAL)  # 30 FPS display
+        self.ui_throttler = UpdateThrottler(100)  # 10 FPS UI updates (sufficient for controls)
+        
+        # FLICKERING FIX: Centralized update coordination
+        self.update_lock = False  # Prevent overlapping updates
+        self.pending_backend_data = None  # Buffer for backend data
+        self.last_successful_update = 0  # Track update timing
+        
+        # Performance state tracking
+        self.last_update_time = 0
+        self.update_batch = {}  # Batch multiple changes
+        
+        # ANTI-FLICKERING: 30 FPS Master synchronization timer for smooth plotting
+        self.master_sync_timer = QTimer()
+        self.master_sync_timer.timeout.connect(self.synchronizedUpdate)
+        self.master_sync_timer.start(self.MASTER_UPDATE_INTERVAL)  # 30 FPS master clock
+        
+        # Initialize PyQtGraph display
+        self.initialize_oscilloscope_display()
+        
+        # Initialize backend manager
+        self.initialize_backend_manager()
+        
+        # Initialize discrete voltage system
         self.initialize_discrete_voltage_system()
         
-        # Initialize terminal display with sample data - matching existing implementation
+        # Setup the new UI
+        self.setup_new_ui()
+        
+        # Create menu bar
+        self.create_menu_bar()
+        
+        # Create status bar
+        self.create_status_bar()
+        
+        # Connect all the controls to the backend functionality
+        self.connect_controls_to_backend()
+        
+        # Initialize terminal display with sample data
         self.updateTerminalDisplay()
+        
+        # Start data acquisition timer
+        self.start_data_acquisition()
+    
+    def initialize_oscilloscope_display(self):
+        """Initialize the PyQtGraph oscilloscope display"""
+        try:
+            # Initialize PyQtGraph display
+            self.scope_display = PyQtGraphOscilloscopeDisplay()
+            print("✅ PyQtGraph display initialized successfully")
+            
+            # Initialize channel states
+            self.scope_display.channel_enabled = [True, False, False, False]  # CH1 enabled by default
+            
+            # Initialize cursors
+            self.scope_display.cursors = {}
+            
+            # Initialize corner controls
+            self.scope_display.corner_controls = {}
+            
+            # Initialize data source manager
+            self.scope_display.data_source_manager = self.create_data_source_manager()
+            self.scope_display.enableBackendData(self.scope_display.data_source_manager)
+            
+            # Start data update timer
+            self.scope_display.update_timer = QTimer()
+            self.scope_display.update_timer.timeout.connect(self.scope_display.updateWaveformData)
+            self.scope_display.update_timer.start(100)  # Update every 100ms
+            
+        except Exception as e:
+            print(f"❌ Error initializing PyQtGraph display: {e}")
+            # Fallback to basic display
+            self.scope_display = None
+    
+    def create_data_source_manager(self):
+        """Create a data source manager for the PyQtGraph display"""
+        class DataSourceManager:
+            def __init__(self, parent):
+                self.parent = parent
+                self.is_active = True
+                self.last_update_time = 0
+                self.file_data = None
+                # Noise reduction buffers for each channel
+                self.noise_buffer = {0: [], 1: [], 2: [], 3: []}
+                self.buffer_size = 10  # Number of samples to average
+                
+            def apply_noise_reduction(self, channel_idx, voltage_data):
+                """Apply noise reduction using moving average filter"""
+                if channel_idx not in self.noise_buffer:
+                    return voltage_data
+                
+                # Add current data to buffer
+                self.noise_buffer[channel_idx].extend(voltage_data)
+                
+                # Keep only the last buffer_size samples
+                if len(self.noise_buffer[channel_idx]) > self.buffer_size * len(voltage_data):
+                    self.noise_buffer[channel_idx] = self.noise_buffer[channel_idx][-self.buffer_size * len(voltage_data):]
+                
+                # If we don't have enough data yet, return original
+                if len(self.noise_buffer[channel_idx]) < len(voltage_data):
+                    return voltage_data
+                
+                # Apply moving average filter
+                filtered_data = np.array(voltage_data)
+                if len(self.noise_buffer[channel_idx]) >= len(voltage_data):
+                    # Simple moving average
+                    buffer_array = np.array(self.noise_buffer[channel_idx][-len(voltage_data):])
+                    filtered_data = (voltage_data + buffer_array) / 2
+                
+                return filtered_data
+                
+            def connect_com_port(self, port, baudrate=115200):
+                """Connect to COM port for live data"""
+                try:
+                    import serial
+                    self.com_port = serial.Serial(port, baudrate, timeout=0.1)
+                    print(f"✅ COM Port {port} connected at {baudrate} baud")
+                    return True
+                except Exception as e:
+                    print(f"❌ Failed to connect to COM port {port}: {e}")
+                    return False
+            
+            def read_com_data(self):
+                """Read data from COM port"""
+                if not self.com_port or not self.com_port.is_open:
+                    return None
+                
+                try:
+                    # Read raw data from COM port
+                    if self.com_port.in_waiting > 0:
+                        data = self.com_port.read(self.com_port.in_waiting)
+                        # Parse the data (assuming simple format)
+                        # TODO: Implement proper data parsing based on your device protocol
+                        return data
+                except Exception as e:
+                    print(f"❌ Error reading COM port: {e}")
+                return None
+            
+            def load_bin_file(self, file_path):
+                """Load binary file data"""
+                try:
+                    with open(file_path, 'rb') as f:
+                        data = f.read()
+                    # Parse binary data (assuming simple format)
+                    # TODO: Implement proper binary parsing based on your file format
+                    self.bin_file_data = data
+                    print(f"✅ Binary file {file_path} loaded")
+                    return True
+                except Exception as e:
+                    print(f"❌ Error loading binary file {file_path}: {e}")
+                    return False
+                
+            def get_display_data(self):
+                """Get display data for plotting"""
+                import numpy as np
+                import time
+                
+                # Priority 1: COM port data (live)
+                com_data = self.read_com_data()
+                if com_data:
+                    # TODO: Parse COM port data into channels
+                    # For now, return empty data to avoid errors
+                    return {
+                        'channels': {},
+                        'timestamp': time.time(),
+                        'sampling_rate': 100000,
+                        'source': 'com_port'
+                    }
+                
+                # Priority 2: Binary file data
+                if self.bin_file_data:
+                    # TODO: Parse binary file data into channels
+                    # For now, return empty data to avoid errors
+                    return {
+                        'channels': {},
+                        'timestamp': time.time(),
+                        'sampling_rate': 100000,
+                        'source': 'bin_file'
+                    }
+                
+                # Priority 3: CSV/TXT file data
+                if self.file_data:
+                    return {
+                        'channels': self.file_data,
+                        'timestamp': time.time(),
+                        'sampling_rate': 100000,
+                        'source': 'file'
+                    }
+                
+                # Generate sample data with smooth, dynamic waveforms
+                current_time = time.time()
+                time_data = np.linspace(0, 0.01, 1000)  # 10ms window
+                
+                # Generate sample waveforms for enabled channels
+                channels_data = {}
+                
+                for ch_idx in range(4):
+                    # Check if channel is enabled in the scope display
+                    channel_enabled = False
+                    if hasattr(self.parent, 'scope_display') and self.parent.scope_display:
+                        if hasattr(self.parent.scope_display, 'channel_enabled') and len(self.parent.scope_display.channel_enabled) > ch_idx:
+                            channel_enabled = self.parent.scope_display.channel_enabled[ch_idx]
+                    
+                    if channel_enabled:
+                        # Generate different waveforms for each channel with smooth variations
+                        if ch_idx == 0:
+                            # CH1: Smooth sine wave with varying frequency and amplitude
+                            base_freq = 50
+                            freq_variation = 10 * np.sin(current_time * 0.3)
+                            amp_variation = 0.1 * np.sin(current_time * 0.7)
+                            freq = base_freq + freq_variation
+                            voltage_data = np.sin(2 * np.pi * freq * time_data) * (1 + amp_variation)
+                        elif ch_idx == 1:
+                            # CH2: Square wave with smooth transitions
+                            base_freq = 100
+                            freq_variation = 20 * np.sin(current_time * 0.4)
+                            freq = base_freq + freq_variation
+                            voltage_data = np.sign(np.sin(2 * np.pi * freq * time_data)) * 0.5
+                        elif ch_idx == 2:
+                            # CH3: Triangle wave with smooth variations
+                            base_freq = 200
+                            freq_variation = 50 * np.sin(current_time * 0.2)
+                            freq = base_freq + freq_variation
+                            voltage_data = 2 * np.abs(2 * (time_data * freq - np.floor(time_data * freq + 0.5))) - 1
+                        else:
+                            # CH4: Low-noise signal with smooth variations
+                            base_freq = 80
+                            freq_variation = 15 * np.sin(current_time * 0.5)
+                            freq = base_freq + freq_variation
+                            # Generate smooth signal with minimal noise
+                            clean_signal = np.sin(2 * np.pi * freq * time_data) * 0.3
+                            # Add very small amount of noise for realism
+                            noise_level = 0.02
+                            voltage_data = clean_signal + np.random.normal(0, noise_level, len(time_data))
+                        
+                        # Apply noise reduction for smoother plotting
+                        voltage_data = self.apply_noise_reduction(ch_idx, voltage_data)
+                        
+                        # Use numeric channel keys that PyQtGraph expects (0, 1, 2, 3)
+                        # PyQtGraph expects 'voltage_data' and 'time_data' keys
+                        channels_data[ch_idx] = {
+                            'time_data': time_data,
+                            'voltage_data': voltage_data,
+                            'enabled': True
+                        }
+                
+                return {
+                    'channels': channels_data,
+                    'timestamp': current_time,
+                    'sampling_rate': 100000,  # 100kHz
+                    'source': 'generated'
+                }
+        
+        return DataSourceManager(self)
+    
+    def initialize_backend_manager(self):
+        """Initialize backend manager for data acquisition"""
+        try:
+            from OSCILOSCOPEV3_Backend import OSCILOSCOPEV3_Backend
+            self.backend_manager = OSCILOSCOPEV3_Backend()
+            print("✅ Backend manager initialized successfully")
+            
+            # CRITICAL: Connect backend to display for real-time plotting
+            if hasattr(self, 'scope_display') and self.scope_display:
+                # Replace the demo data source with backend data source
+                self.scope_display.data_source_manager = self.backend_manager
+                self.scope_display.backend_enabled = True
+                print("✅ CONNECTED: Backend data source linked to display")
+                
+                # CRITICAL: Connect signal-slot pipeline for real-time updates
+                if hasattr(self.backend_manager, 'data_updated') and hasattr(self.scope_display, 'onBackendDataUpdated'):
+                    # Disconnect any existing connections first
+                    try:
+                        self.backend_manager.data_updated.disconnect()
+                    except TypeError:
+                        pass  # No existing connections
+                    
+                    # Connect the signal to the slot
+                    self.backend_manager.data_updated.connect(self.scope_display.onBackendDataUpdated)
+                    print("📡 SIGNAL PIPELINE: Connected backend dataUpdated signal to display slot")
+                    
+                    # Connect signal to main window for math calculations
+                    self.backend_manager.data_updated.connect(self.onBackendDataUpdated)
+                    print("📡 SIGNAL PIPELINE: Connected backend dataUpdated signal to main window")
+                else:
+                    print("⚠️ WARNING: Signal-slot pipeline not available")
+                    print(f"⚠️ backend_manager.data_updated exists: {hasattr(self.backend_manager, 'data_updated')}")
+                    print(f"⚠️ scope_display.onBackendDataUpdated exists: {hasattr(self.scope_display, 'onBackendDataUpdated')}")
+            
+            # Initialize timer for data updates (backup timer)
+            self.backend_manager.timer = QTimer()
+            self.backend_manager.timer.timeout.connect(self.update_display_data)
+            
+        except ImportError:
+            print("⚠️ Backend manager not available")
+            # Create a mock backend manager
+            self.backend_manager = type('MockBackend', (), {
+                'timer': QTimer(),
+                'set_global_tdiv': lambda x: print(f"Mock: set tdiv to {x}"),
+                'set_global_trigger_level': lambda x: print(f"Mock: set trigger level to {x}"),
+                'toggle_global_trigger': lambda: print("Mock: toggle trigger"),
+                'set_trigger_source': lambda x: print(f"Mock: set trigger source to {x}"),
+                'set_global_trigger_mode': lambda x: print(f"Mock: set trigger mode to {x}"),
+                'set_global_trigger_edge': lambda x: print(f"Mock: set trigger edge to {x}"),
+                'set_math_enabled': lambda x: print(f"Mock: set math enabled to {x}")
+            })()
+    
+    def update_display_data(self):
+        """Update display with new data from backend (backup timer method)"""
+        if hasattr(self, 'scope_display') and self.scope_display:
+            # This is now a backup method - real updates come via signals
+            print("🔄 BACKUP: Timer-based update (signals should be handling updates)")
+            
+            # Only update if backend is not active (fallback mode)
+            if hasattr(self, 'backend_manager') and not getattr(self.backend_manager, 'is_active', False):
+                # Generate sample data for demonstration
+                import numpy as np
+                time_data = np.linspace(0, 1, 1000)
+                voltage_data = np.sin(2 * np.pi * 50 * time_data)  # 50Hz sine wave
+                
+                # Update measurements with sample data
+                self.update_sample_measurements(voltage_data)
+    
+    def onBackendDataUpdated(self, display_data):
+        """FLICKERING FIX: Buffer backend data updates to prevent race conditions"""
+        try:
+            # Buffer the data instead of processing immediately
+            self.pending_backend_data = display_data
+            
+            # Process measurements immediately (lightweight operation)
+            if 'error' not in display_data:
+                channels_data = display_data.get('channels', {})
+                print(f"📡 MAIN: Buffered {len(channels_data)} channels for synchronized update")
+                
+                # Update measurements for each channel (lightweight - no plotting)
+                for ch_idx, channel_data in channels_data.items():
+                    if isinstance(ch_idx, int) and 0 <= ch_idx < 4:
+                        voltage_data = channel_data.get('voltage_data', [])
+                        time_data = channel_data.get('time_data', [])
+                        
+                        if len(voltage_data) > 0 and len(time_data) > 0:
+                            # Calculate measurements for this channel
+                            measurements = self.calculateMeasurementsFromVoltageData(
+                                voltage_data, time_data, f"CH{ch_idx+1}"
+                            )
+                            
+                            # Update measurement display
+                            self.updateMultiChannelMeasurements({ch_idx: measurements})
+            
+        except Exception as e:
+            print(f"❌ BACKEND DATA ERROR: {e}")
+            import traceback
+            traceback.print_exc()
+    
+    def synchronizedUpdate(self):
+        """ANTI-FLICKERING: 30 FPS Master synchronized update for smooth plotting"""
+        try:
+            # Prevent overlapping updates
+            if self.update_lock:
+                return
+
+            self.update_lock = True
+            current_time = time.time()
+
+            # Process pending backend data efficiently
+            if self.pending_backend_data:
+                self.processPendingBackendData()
+                self.pending_backend_data = None
+
+            # ANTI-FLICKERING: 30 FPS update timing (33ms intervals) - optimal for smooth plotting
+            time_since_last = current_time - self.last_successful_update
+            if time_since_last >= 0.030:  # 30 FPS = 33ms - prevents overload
+                if hasattr(self, 'scope_display') and self.scope_display:
+                    # Coordinate display updates to prevent conflicts
+                    if hasattr(self.scope_display, 'coordinatedUpdate'):
+                        self.scope_display.coordinatedUpdate()
+
+                self.last_successful_update = current_time
+
+        except Exception as e:
+            print(f"❌ SYNC ERROR: {e}")
+        finally:
+            self.update_lock = False
+
+    def processPendingBackendData(self):
+        """Process buffered backend data to prevent race conditions"""
+        try:
+            if self.pending_backend_data and hasattr(self, 'scope_display'):
+                # Use throttled display update to prevent flickering
+                self.display_throttler.throttle_call(
+                    lambda: self.scope_display.onBackendDataUpdated(self.pending_backend_data)
+                )
+        except Exception as e:
+            print(f"❌ PENDING DATA ERROR: {e}")
+    
+    def update_sample_measurements(self, voltage_data):
+        """Update measurements with sample data"""
+        import numpy as np
+        self.current_measurements = {
+            'vmax': float(np.max(voltage_data)),
+            'vmin': float(np.min(voltage_data)),
+            'vpp': float(np.max(voltage_data) - np.min(voltage_data)),
+            'vrms': float(np.sqrt(np.mean(voltage_data**2))),
+            'vavg': float(np.mean(voltage_data)),
+            'frequency': 50.0,  # Sample frequency
+            'amplitude': float(np.max(voltage_data) - np.min(voltage_data)) / 2
+        }
+    
+    def start_data_acquisition(self):
+        """Start data acquisition timer"""
+        if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'timer'):
+            self.backend_manager.timer.start(100)  # Update every 100ms
+            self.is_running = True
+            print("✅ Data acquisition started")
+    
+    def openConfigurationDialog(self):
+        """Open configuration dialog"""
+        try:
+            from configuration_dialog import ConfigurationDialog
+            dialog = ConfigurationDialog(self)
+            if dialog.exec_() == dialog.Accepted:
+                print("✅ Configuration updated")
+                # TODO: Apply configuration changes
+        except ImportError:
+            print("⚠️ Configuration dialog not available")
+            # Simple message box fallback
+            from PyQt5.QtWidgets import QMessageBox
+            msg = QMessageBox()
+            msg.setWindowTitle("Configuration")
+            msg.setText("Configuration dialog is not available.\nPlease check if configuration_dialog.py exists.")
+            msg.exec_()
     
     def initialize_discrete_voltage_system(self):
         """Initialize the new discrete voltage system"""
@@ -1566,9 +2293,14 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         # File menu
         self.menuFile = self.menubar.addMenu("File")
         self.actionLoad_Waveform = QAction("Load Waveform", self)
+        self.actionLoad_Binary = QAction("Load Binary File", self)
+        self.actionConnect_COM = QAction("Connect COM Port", self)
         self.actionConfiguration = QAction("Configuration", self)
         self.actionExit = QAction("Exit", self)
         self.menuFile.addAction(self.actionLoad_Waveform)
+        self.menuFile.addAction(self.actionLoad_Binary)
+        self.menuFile.addAction(self.actionConnect_COM)
+        self.menuFile.addSeparator()
         self.menuFile.addAction(self.actionConfiguration)
         self.menuFile.addAction(self.actionExit)
         
@@ -1597,6 +2329,172 @@ class MainWindow(ResponsiveVirtualOscilloscope):
         self.menuHelp = self.menubar.addMenu("Help")
         self.actionAbout = QAction("About", self)
         self.menuHelp.addAction(self.actionAbout)
+        
+        # Connect menu actions
+        self.connect_menu_actions()
+        
+    def connect_menu_actions(self):
+        """Connect menu actions to their handlers"""
+        # File menu actions
+        self.actionLoad_Waveform.triggered.connect(self.loadWaveformFile)
+        self.actionLoad_Binary.triggered.connect(self.loadBinaryFile)
+        self.actionConnect_COM.triggered.connect(self.connectCOMPort)
+        self.actionConfiguration.triggered.connect(self.openConfigurationDialog)
+        self.actionExit.triggered.connect(self.close)
+        
+        # Edit menu actions
+        self.actionUndo.triggered.connect(self.undoAction)
+        self.actionReset_Settings.triggered.connect(self.defaultSettings)
+        
+        # View menu actions
+        self.actionToggle_FFT_Panel.triggered.connect(self.toggleFFTPanel)
+        self.actionToggle_Measurements.triggered.connect(self.toggleMeasurementsPanel)
+        
+        # Tools menu actions
+        self.actionAuto_SetUp.triggered.connect(self.autoSetup)
+        self.actionClear_Display.triggered.connect(self.clearDisplay)
+        
+        # Help menu actions
+        self.actionAbout.triggered.connect(self.showAboutDialog)
+        
+    def loadWaveformFile(self):
+        """Load waveform file and plot it"""
+        from PyQt5.QtWidgets import QFileDialog
+        file_path, _ = QFileDialog.getOpenFileName(
+            self, "Load Waveform", "", "Waveform Files (*.csv *.txt *.dat);;All Files (*)"
+        )
+        if file_path:
+            print(f"📁 Loading waveform from: {file_path}")
+            self.load_and_plot_file(file_path)
+    
+    def load_and_plot_file(self, file_path):
+        """Load waveform file and plot it on the oscilloscope"""
+        try:
+            import numpy as np
+            import pandas as pd
+            
+            # Try to load as CSV first
+            if file_path.endswith('.csv'):
+                data = pd.read_csv(file_path)
+                if 'time' in data.columns and 'voltage' in data.columns:
+                    time_data = data['time'].values
+                    voltage_data = data['voltage'].values
+                elif len(data.columns) >= 2:
+                    time_data = data.iloc[:, 0].values
+                    voltage_data = data.iloc[:, 1].values
+                else:
+                    raise ValueError("CSV file must have at least 2 columns")
+            
+            # Try to load as text file
+            elif file_path.endswith(('.txt', '.dat')):
+                data = np.loadtxt(file_path)
+                if data.ndim == 2 and data.shape[1] >= 2:
+                    time_data = data[:, 0]
+                    voltage_data = data[:, 1]
+                else:
+                    raise ValueError("Text file must have at least 2 columns")
+            
+            else:
+                raise ValueError("Unsupported file format")
+            
+            # Plot the loaded data on CH1
+            if hasattr(self, 'scope_display') and self.scope_display:
+                # Enable CH1 if not already enabled
+                self.scope_display.channel_enabled[0] = True
+                
+                # Update the data source manager with file data
+                self.scope_display.data_source_manager.file_data = {
+                    0: {  # Use numeric key 0 that PyQtGraph expects
+                        'time_data': time_data,
+                        'voltage_data': voltage_data,
+                        'enabled': True
+                    }
+                }
+                
+                print(f"✅ Loaded {len(time_data)} data points from {file_path}")
+                print(f"📊 Time range: {time_data[0]:.6f}s to {time_data[-1]:.6f}s")
+                print(f"📊 Voltage range: {np.min(voltage_data):.3f}V to {np.max(voltage_data):.3f}V")
+                
+                # CRITICAL: Force immediate waveform generation and display update
+                if hasattr(self.scope_display, 'generateChannelWaveforms'):
+                    self.scope_display.generateChannelWaveforms()
+                    print("🔄 FORCED: Channel waveforms generated")
+                
+                # Force display refresh
+                self.scope_display.update()
+                self.scope_display.repaint()
+                print("🔄 FORCED: Display refreshed")
+                
+        except Exception as e:
+            print(f"❌ Error loading file {file_path}: {e}")
+            from PyQt5.QtWidgets import QMessageBox
+            msg = QMessageBox()
+            msg.setWindowTitle("Error")
+            msg.setText(f"Failed to load waveform file:\n{str(e)}")
+            msg.exec_()
+    
+    def loadBinaryFile(self):
+        """Load binary file and plot it"""
+        from PyQt5.QtWidgets import QFileDialog
+        file_path, _ = QFileDialog.getOpenFileName(
+            self, "Load Binary File", "", "Binary Files (*.bin *.dat);;All Files (*)"
+        )
+        if file_path:
+            print(f"📁 Loading binary file from: {file_path}")
+            if hasattr(self, 'scope_display') and self.scope_display:
+                success = self.scope_display.data_source_manager.load_bin_file(file_path)
+                if success:
+                    print("✅ Binary file loaded successfully")
+                    # Enable CH1 for display
+                    self.scope_display.channel_enabled[0] = True
+                else:
+                    print("❌ Failed to load binary file")
+    
+    def connectCOMPort(self):
+        """Connect to COM port for live data"""
+        from PyQt5.QtWidgets import QInputDialog, QMessageBox
+        
+        # Get COM port from user
+        port, ok = QInputDialog.getText(self, "COM Port Connection", 
+                                       "Enter COM port (e.g., COM3):")
+        if ok and port:
+            if hasattr(self, 'scope_display') and self.scope_display:
+                success = self.scope_display.data_source_manager.connect_com_port(port)
+                if success:
+                    # Enable CH1 for live data display
+                    self.scope_display.channel_enabled[0] = True
+                    msg = QMessageBox()
+                    msg.setWindowTitle("Success")
+                    msg.setText(f"Connected to {port} successfully!")
+                    msg.exec_()
+                else:
+                    msg = QMessageBox()
+                    msg.setWindowTitle("Error")
+                    msg.setText(f"Failed to connect to {port}")
+                    msg.exec_()
+    
+    def undoAction(self):
+        """Undo last action"""
+        print("↩️ Undo action triggered")
+        # TODO: Implement undo functionality
+    
+    def toggleFFTPanel(self):
+        """Toggle FFT panel visibility"""
+        print("📊 Toggle FFT panel")
+        # TODO: Implement FFT panel toggle
+    
+    def toggleMeasurementsPanel(self):
+        """Toggle measurements panel visibility"""
+        print("📏 Toggle measurements panel")
+        # TODO: Implement measurements panel toggle
+    
+    def showAboutDialog(self):
+        """Show about dialog"""
+        from PyQt5.QtWidgets import QMessageBox
+        msg = QMessageBox()
+        msg.setWindowTitle("About Keltron Virtual Oscilloscope")
+        msg.setText("Keltron Virtual Oscilloscope\nVersion 1.0\n\nA professional virtual oscilloscope application.")
+        msg.exec_()
         
     def create_status_bar(self):
         """Create status bar"""
@@ -2014,6 +2912,11 @@ class MainWindow(ResponsiveVirtualOscilloscope):
             print("🧹 CLEAR: Display cleared successfully")
         else:
             print("⚠️ CLEAR: Display object not found or missing clearDisplay method")
+        
+        # Clear file data to return to generated data
+        if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'data_source_manager'):
+            self.scope_display.data_source_manager.file_data = None
+            print("🔄 CLEAR: Cleared file data, returning to generated waveforms")
         
         # Update terminal display to reflect cleared state
         if hasattr(self, 'updateTerminalDisplay'):
@@ -2482,8 +3385,7 @@ Duty:     50.0%
     
     def openConfiguration(self):
         """Open configuration dialog"""
-        if hasattr(self, 'openConfigurationDialog'):
-            super().openConfigurationDialog()
+        self.openConfigurationDialog()
         print("⚙️ Configuration dialog opened")
     
     def onChannelToggleButtonChanged(self, channel_idx, checked):
@@ -2496,6 +3398,8 @@ Duty:     50.0%
 
         # Synchronize with corner controls (the channel buttons in the display corner)
         if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'corner_controls'):
+            if 'channel_toggles' not in self.scope_display.corner_controls:
+                self.scope_display.corner_controls['channel_toggles'] = [False, False, False, False]
             self.scope_display.corner_controls['channel_toggles'][channel_idx] = checked
             print(f"🔘 CORNER CONTROL: CH{channel_idx+1} corner control synchronized to {'ON' if checked else 'OFF'}")
 
@@ -3198,15 +4102,17 @@ RUN:      {run_state}"""
 
 
 def main():
-    """Main function to run the integrated application"""
+    """Main function to run the oscilloscope application"""
+    # Enable high DPI support BEFORE QApplication is created
+    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
+    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
     app = QApplication(sys.argv)
     
-    # Create the integrated main window
+    # Create and show the main window
     window = MainWindow()
-    
-    # Show window maximized by default for better user experience
     window.showMaximized()
     
+    # Run the application
     sys.exit(app.exec_())
 
 
