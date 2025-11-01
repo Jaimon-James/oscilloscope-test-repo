@@ -2,25 +2,21 @@
 # -*- coding: utf-8 -*-
 
 """
-Main application window and entry point for the Keltroscope Virtual Oscilloscope.
-Contains the main application window and startup logic.
-This file has been refactored to be standalone without inheriting from main.py
+Generated Python UI file from layout.ui
+This file contains the main window layout for the Oscilloscope application.
+Updated to match the new vertical/horizontal layout structure.
+Integrated with existing main.py functionality.
 """
 
 import sys
 import os
-import json
-import time
-import numpy as np
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
-                             QHBoxLayout, QLabel, QComboBox, QPushButton, QSizePolicy, QScrollArea, QTextEdit, QShortcut, QSplitter,
-                             QGridLayout, QFrame, QGraphicsView, QGroupBox, QSpinBox, QDial, QRadioButton, QCheckBox, 
-                             QMenuBar, QStatusBar, QMenu, QAction, QProgressBar, QSpacerItem)
-from PyQt5.QtCore import Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import (QGuiApplication, QKeySequence, QIcon, QFont)
-
-# Import the AbletonKnob from ab_knob.py
-from ab_knob import AbletonKnob
+                            QHBoxLayout, QGridLayout, QFrame, QGraphicsView,
+                            QGroupBox, QSpinBox, QDial, QComboBox, QPushButton,
+                            QLabel, QRadioButton, QCheckBox, QMenuBar, QStatusBar, QMenu, 
+                            QAction, QProgressBar, QSpacerItem, QSizePolicy, QTextEdit)
+from PyQt5.QtCore import Qt, QTimer
+from PyQt5.QtGui import QFont
 
 # Import modular components
 from utils import dpi_manager, FONTS, load_fonts, initialize_fonts
@@ -28,8 +24,13 @@ from widgets import ( BipolarKnob, BipolarControlWidget,
                      ResponsiveStyledButton, KnobWithControlsWidget)
 from display import ResponsiveOscilloscopeDisplay, ultra_thread_manager
 from pyqtgraph_display import PyQtGraphOscilloscopeDisplay
+from about_dialog import AboutDialog
 
 
+# Import the existing main application class
+#from main import ResponsiveVirtualOscilloscope
+from PyQt5.QtCore import Qt, QTimer, pyqtSignal
+from PyQt5.QtGui import QGuiApplication, QKeySequence, QIcon
 class InfiniteRotationDial(QDial):
     """
     Advanced infinite rotation dial with acceleration and visual feedback
@@ -80,20 +81,26 @@ class InfiniteRotationDial(QDial):
     
     def setup_visual_style(self):
         """Setup the visual style for the dial"""
+        # Channel colors (matching oscilloscope channel colors)
+        channel_colors = [
+            (255, 0, 0),    # CH1: Red
+            (255, 255, 0),  # CH2: Yellow  
+            (255, 0, 255),  # CH3: Magenta
+            (0, 255, 0)     # CH4: Green
+        ]
+        
+        color = channel_colors[self.channel_idx % 4]
+        color_str = f"rgb({color[0]}, {color[1]}, {color[2]})"
+        
         self.original_style = f"""
             QDial {{
-                background-color: #2A2A2A;
-                border: 2px solid #404040;
-                border-radius: {self.width()//2}px;
-            }}
-            QDial::groove {{
-                background: #404040;
-                border: 1px solid #2A2A2A;
-                border-radius: {self.width()//2}px;
+                background-color: rgba(20, 20, 20, 0.8);
+                border: 2px solid {color_str};
+                border-radius: 30px;
             }}
             QDial::handle {{
-                background: #FF6B35;
-                border: 2px solid #FFFFFF;
+                background-color: {color_str};
+                border: 1px solid white;
                 border-radius: 8px;
                 width: 16px;
                 height: 16px;
@@ -102,104 +109,112 @@ class InfiniteRotationDial(QDial):
         self.setStyleSheet(self.original_style)
     
     def mousePressEvent(self, event):
-        """Handle mouse press events"""
-        if event.button() == Qt.LeftButton:
-            self.mouse_pressed = True
-            self.mouse_press_time = time.time()
-            self.last_mouse_time = self.mouse_press_time
-            self.trigger_flash()
+        """Handle mouse press for acceleration calculation"""
         super().mousePressEvent(event)
+        self.mouse_press_time = time.time()
+        self.last_mouse_time = self.mouse_press_time
+        self.mouse_pressed = True
+        self.rotation_speed = 0.0
+        self.acceleration = 1.0
     
     def mouseMoveEvent(self, event):
-        """Handle mouse move events with acceleration"""
-        if self.mouse_pressed:
-            current_time = time.time()
-            time_delta = current_time - self.last_mouse_time
+        """Handle mouse move for rotation detection and acceleration"""
+        if not self.mouse_pressed:
+            return
             
-            if time_delta > 0:
-                # Calculate acceleration based on mouse speed
-                mouse_delta = abs(event.pos().x() - self.lastMousePos.x()) if hasattr(self, 'lastMousePos') else 0
-                self.rotation_speed = mouse_delta / time_delta if time_delta > 0 else 0
-                
-                # Apply acceleration (1.0x to 5.0x based on speed)
-                self.acceleration = min(5.0, max(1.0, 1.0 + (self.rotation_speed * 0.1)))
-                
-                # Reset acceleration timer
-                self.update_timer.stop()
-                self.update_timer.start(100)  # 100ms timeout
-                
-                self.last_mouse_time = current_time
-            
-            self.lastMousePos = event.pos()
         super().mouseMoveEvent(event)
+        
+        # Calculate rotation speed for acceleration
+        current_time = time.time()
+        time_delta = current_time - self.last_mouse_time
+        
+        if time_delta > 0:
+            # Calculate speed (degrees per second)
+            current_value = self.value()
+            value_delta = abs(current_value - self.last_value)
+            
+            # Handle wrapping
+            if value_delta > 180:
+                value_delta = 360 - value_delta
+            
+            self.rotation_speed = value_delta / time_delta
+            
+            # Calculate acceleration (1.0x to 5.0x multiplier)
+            self.acceleration = min(max(1.0, self.rotation_speed / 100), 5.0)
+            
+            self.last_mouse_time = current_time
+            self.last_value = current_value
     
     def mouseReleaseEvent(self, event):
-        """Handle mouse release events"""
-        if event.button() == Qt.LeftButton:
-            self.mouse_pressed = False
-            self.end_flash()
+        """Handle mouse release to reset acceleration"""
         super().mouseReleaseEvent(event)
+        self.mouse_pressed = False
+        
+        # Reset acceleration after a short delay
+        self.update_timer.start(200)  # 200ms delay
     
     def on_value_changed(self, value):
-        """Handle value changes with infinite rotation logic"""
-        # Calculate delta from last value
-        delta = value - self.last_value
+        """Handle value change with accumulated tracking and acceleration"""
+        print(f"🔍 DIAL DEBUG: CH{self.channel_idx+1} {self.axis.upper()} - Raw value: {value}, Last: {self.last_value}")
         
-        # Handle wraparound cases
-        if delta > 180:
-            delta -= 360
-        elif delta < -180:
-            delta += 360
+        # Calculate value change with wrapping detection
+        value_change = value - self.last_value
         
-        # Apply acceleration
-        accelerated_delta = delta * self.acceleration
+        # Handle wrapping (360° to 0° or 0° to 360°)
+        if value_change > 180:
+            value_change -= 360
+        elif value_change < -180:
+            value_change += 360
+        
+        # Apply acceleration to the change
+        accelerated_change = value_change * self.acceleration
         
         # Update accumulated value
-        self.accumulated_value += accelerated_delta
-        
-        # Emit the accumulated value
-        self.valueChanged.emit(self.accumulated_value)
+        self.accumulated_value += accelerated_change
         
         # Update last value
         self.last_value = value
         
-        # Visual feedback
-        if abs(accelerated_delta) > 5:  # Significant movement
-            self.trigger_flash()
+        print(f"🔍 DIAL DEBUG: CH{self.channel_idx+1} {self.axis.upper()} - Change: {value_change:.1f}°, Accel: {self.acceleration:.1f}x, Accumulated: {self.accumulated_value:.2f}")
+        
+        # Trigger flash animation
+        self.trigger_flash()
+        
+        # Emit signal with accumulated value
+        self.valueChanged.emit(self.accumulated_value)
     
     def trigger_flash(self):
-        """Trigger visual flash feedback"""
+        """Trigger flash animation"""
         if not self.is_flashing:
             self.is_flashing = True
-            flash_style = f"""
-                QDial {{
-                    background-color: #FF6B35;
-                    border: 2px solid #FFFFFF;
-                    border-radius: {self.width()//2}px;
-                }}
-                QDial::groove {{
-                    background: #FF8C42;
-                    border: 1px solid #FFFFFF;
-                    border-radius: {self.width()//2}px;
-                }}
-                QDial::handle {{
-                    background: #FFFFFF;
-                    border: 2px solid #FF6B35;
+            
+            # Flash to yellow
+            flash_style = """
+                QDial {
+                    background-color: rgba(255, 255, 0, 0.3);
+                    border: 2px solid yellow;
+                    border-radius: 30px;
+                }
+                QDial::handle {
+                    background-color: yellow;
+                    border: 1px solid white;
                     border-radius: 8px;
                     width: 16px;
                     height: 16px;
-                }}
+                }
             """
             self.setStyleSheet(flash_style)
-            self.flash_timer.start(50)  # 50ms flash duration
+            
+            # Start flash timer
+            self.flash_timer.start(100)  # 100ms flash duration
     
     def end_flash(self):
-        """End visual flash feedback"""
+        """End flash animation"""
         self.is_flashing = False
         self.setStyleSheet(self.original_style)
     
     def reset_acceleration(self):
-        """Reset acceleration to default"""
+        """Reset acceleration to base value"""
         self.acceleration = 1.0
         self.rotation_speed = 0.0
     
@@ -208,567 +223,234 @@ class InfiniteRotationDial(QDial):
         return self.accumulated_value
     
     def reset_accumulated_value(self):
-        """Reset the accumulated rotation value"""
+        """Reset accumulated value to zero"""
         self.accumulated_value = 0.0
         self.last_value = 180
         self.setValue(180)
+        self.valueChanged.emit(0.0)
     
     def set_accumulated_value(self, value):
-        """Set the accumulated rotation value"""
+        """Set accumulated value (for external control)"""
         self.accumulated_value = value
+        self.valueChanged.emit(value)
     
     def test_dial(self):
-        """Test method for debugging"""
-        print(f"Dial {self.channel_idx}-{self.axis}: accumulated={self.accumulated_value:.2f}")
-
-
-class CustomQDialKnob(QDial):
-    """Custom QDial-based knob that maintains AbletonKnob interface"""
-    valueChanged = pyqtSignal(float)
-    
-    def __init__(self, size=70, min_val=0, max_val=100, initial_val=55, label="", unit=""):
-        super().__init__()
-        self.min_val = min_val
-        self.max_val = max_val
-        self.label = label
-        self.unit = unit
-        
-        # Set QDial properties
-        self.setRange(int(min_val), int(max_val))
-        self.setValue(int(initial_val))
-        self.setNotchesVisible(True)
-        self.setWrapping(False)
-        
-        # Set size
-        self.setFixedSize(size, size)
-        
-        # Style the QDial to match Ableton theme
-        self.setStyleSheet(f"""
-            QDial {{
-                background-color: #ACAEAE;
-                border: 2px solid #2A2A2A;
-                border-radius: {size//2}px;
-            }}
-            QDial::groove {{
-                background: #8C8C8C;
-                border: 1px solid #2A2A2A;
-                border-radius: {size//2}px;
-            }}
-            QDial::handle {{
-                background: #FF6B35;
-                border: 2px solid #FFFFFF;
-                border-radius: 8px;
-                width: 12px;
-                height: 12px;
-            }}
-        """)
-        
-        # Connect value change signal
-        self.valueChanged.connect(self._onValueChanged)
-    
-    def _onValueChanged(self, value):
-        """Handle value changes and emit normalized signal"""
-        normalized_value = (value - self.min_val) / (self.max_val - self.min_val)
-        self.valueChanged.emit(normalized_value)
-    
-    def set_value(self, value):
-        """Set the knob value (maintains AbletonKnob interface)"""
-        self.setValue(int(value))
-    
-    def get_value(self):
-        """Get the current knob value (maintains AbletonKnob interface)"""
-        return self.value()
-
-
-class UpdateThrottler:
-    """ANTI-FLICKERING: Throttles UI updates at 30 FPS for smooth performance without overload"""
-    def __init__(self, delay_ms=33):  # 30 FPS (33ms) - optimal balance
-        self.timer = QTimer()
-        self.timer.setSingleShot(True)
-        self.delay_ms = delay_ms
-        self.pending_update = False
-        self.callback = None
-        
-    def throttle_call(self, callback):
-        """Throttle callback to prevent excessive calls"""
-        self.callback = callback
-        if not self.pending_update:
-            self.pending_update = True
-            self.timer.timeout.connect(self._execute_update)
-            self.timer.start(self.delay_ms)
-    
-    def _execute_update(self):
-        """Execute the pending update"""
-        if self.callback:
-            self.callback()
-        self.pending_update = False
-        self.timer.timeout.disconnect()
-
+        """Test method to verify dial is working"""
+        print(f"🔍 TEST: CH{self.channel_idx+1} {self.axis.upper()} dial test - Accumulated: {self.accumulated_value}")
+        return self.accumulated_value
 
 class MainWindow(QMainWindow):
     def __init__(self):
-        # Initialize the parent class (QMainWindow) first
-        super().__init__()
-        
-        # Set window title
+        QMainWindow.__init__(self)
         self.setWindowTitle("Keltron Virtual Oscilloscope")
+
+        # Set custom window icon
+        self.setupWindowIcon()
+
+
+        
+        
         
         # CRITICAL: Initialize fonts first
         initialize_fonts()
         print("DEBUG: Application initialized with fonts")
-        
-        # Initialize core attributes
-        self.is_running = False
-        self.multi_channel_measurements = {}
-        self.terminal_batch_buffer = {"terminal": [], "measurements": [], "system": []}
-        
-        # Initialize measurement attributes
-        self.current_measurements = {
-            'vmax': 0.0, 'vmin': 0.0, 'vpp': 0.0, 'vrms': 0.0, 'vavg': 0.0,
-            'frequency': 0.0, 'amplitude': 0.0
-        }
-        
-        # Initialize FFT and Math states
-        self.fft_enabled = False
-        self.math_enabled = False
-        
-        # Initialize throttler for UI updates
-        self.update_throttler = UpdateThrottler()
-        
-        # ANTI-FLICKERING: Synchronized update system for smooth plotting
-        self.MASTER_UPDATE_INTERVAL = 33  # 30 FPS - optimal for smooth plotting without overload
-        self.display_throttler = UpdateThrottler(self.MASTER_UPDATE_INTERVAL)  # 30 FPS display
-        self.ui_throttler = UpdateThrottler(100)  # 10 FPS UI updates (sufficient for controls)
-        
+      
         # FLICKERING FIX: Centralized update coordination
         self.update_lock = False  # Prevent overlapping updates
         self.pending_backend_data = None  # Buffer for backend data
         self.last_successful_update = 0  # Track update timing
-        
+
         # Performance state tracking
         self.last_update_time = 0
         self.update_batch = {}  # Batch multiple changes
-        
-        # ANTI-FLICKERING: 30 FPS Master synchronization timer for smooth plotting
-        self.master_sync_timer = QTimer()
-        self.master_sync_timer.timeout.connect(self.synchronizedUpdate)
-        self.master_sync_timer.start(self.MASTER_UPDATE_INTERVAL)  # 30 FPS master clock
-        
-        # Initialize PyQtGraph display
-        self.initialize_oscilloscope_display()
-        
-        # Initialize backend manager
-        self.initialize_backend_manager()
-        
-        # Initialize discrete voltage system
-        self.initialize_discrete_voltage_system()
-        
-        # Setup the new UI
-        self.setup_new_ui()
-        
-        # Create menu bar
-        self.create_menu_bar()
-        
-        # Create status bar
-        self.create_status_bar()
-        
-        # Connect all the controls to the backend functionality
-        self.connect_controls_to_backend()
-        
-        # Initialize terminal display with sample data
-        self.updateTerminalDisplay()
-        
-        # Start data acquisition timer
-        self.start_data_acquisition()
-    
-    def initialize_oscilloscope_display(self):
-        """Initialize the PyQtGraph oscilloscope display"""
-        try:
-            # Initialize PyQtGraph display
-            self.scope_display = PyQtGraphOscilloscopeDisplay()
-            print("✅ PyQtGraph display initialized successfully")
-            
-            # Initialize channel states
-            self.scope_display.channel_enabled = [True, False, False, False]  # CH1 enabled by default
-            
-            # Initialize cursors
-            self.scope_display.cursors = {}
-            
-            # Initialize corner controls
-            self.scope_display.corner_controls = {}
-            
-            # Initialize data source manager
-            self.scope_display.data_source_manager = self.create_data_source_manager()
-            self.scope_display.enableBackendData(self.scope_display.data_source_manager)
-            
-            # Start data update timer
-            self.scope_display.update_timer = QTimer()
-            self.scope_display.update_timer.timeout.connect(self.scope_display.updateWaveformData)
-            self.scope_display.update_timer.start(100)  # Update every 100ms
-            
-        except Exception as e:
-            print(f"❌ Error initializing PyQtGraph display: {e}")
-            # Fallback to basic display
-            self.scope_display = None
-    
-    def create_data_source_manager(self):
-        """Create a data source manager for the PyQtGraph display"""
-        class DataSourceManager:
-            def __init__(self, parent):
-                self.parent = parent
-                self.is_active = True
-                self.last_update_time = 0
-                self.file_data = None
-                # Noise reduction buffers for each channel
-                self.noise_buffer = {0: [], 1: [], 2: [], 3: []}
-                self.buffer_size = 10  # Number of samples to average
-                
-            def apply_noise_reduction(self, channel_idx, voltage_data):
-                """Apply noise reduction using moving average filter"""
-                if channel_idx not in self.noise_buffer:
-                    return voltage_data
-                
-                # Add current data to buffer
-                self.noise_buffer[channel_idx].extend(voltage_data)
-                
-                # Keep only the last buffer_size samples
-                if len(self.noise_buffer[channel_idx]) > self.buffer_size * len(voltage_data):
-                    self.noise_buffer[channel_idx] = self.noise_buffer[channel_idx][-self.buffer_size * len(voltage_data):]
-                
-                # If we don't have enough data yet, return original
-                if len(self.noise_buffer[channel_idx]) < len(voltage_data):
-                    return voltage_data
-                
-                # Apply moving average filter
-                filtered_data = np.array(voltage_data)
-                if len(self.noise_buffer[channel_idx]) >= len(voltage_data):
-                    # Simple moving average
-                    buffer_array = np.array(self.noise_buffer[channel_idx][-len(voltage_data):])
-                    filtered_data = (voltage_data + buffer_array) / 2
-                
-                return filtered_data
-                
-            def connect_com_port(self, port, baudrate=115200):
-                """Connect to COM port for live data"""
-                try:
-                    import serial
-                    self.com_port = serial.Serial(port, baudrate, timeout=0.1)
-                    print(f"✅ COM Port {port} connected at {baudrate} baud")
-                    return True
-                except Exception as e:
-                    print(f"❌ Failed to connect to COM port {port}: {e}")
-                    return False
-            
-            def read_com_data(self):
-                """Read data from COM port"""
-                if not self.com_port or not self.com_port.is_open:
-                    return None
-                
-                try:
-                    # Read raw data from COM port
-                    if self.com_port.in_waiting > 0:
-                        data = self.com_port.read(self.com_port.in_waiting)
-                        # Parse the data (assuming simple format)
-                        # TODO: Implement proper data parsing based on your device protocol
-                        return data
-                except Exception as e:
-                    print(f"❌ Error reading COM port: {e}")
-                return None
-            
-            def load_bin_file(self, file_path):
-                """Load binary file data"""
-                try:
-                    with open(file_path, 'rb') as f:
-                        data = f.read()
-                    # Parse binary data (assuming simple format)
-                    # TODO: Implement proper binary parsing based on your file format
-                    self.bin_file_data = data
-                    print(f"✅ Binary file {file_path} loaded")
-                    return True
-                except Exception as e:
-                    print(f"❌ Error loading binary file {file_path}: {e}")
-                    return False
-                
-            def get_display_data(self):
-                """Get display data for plotting"""
-                import numpy as np
-                import time
-                
-                # Priority 1: COM port data (live)
-                com_data = self.read_com_data()
-                if com_data:
-                    # TODO: Parse COM port data into channels
-                    # For now, return empty data to avoid errors
-                    return {
-                        'channels': {},
-                        'timestamp': time.time(),
-                        'sampling_rate': 100000,
-                        'source': 'com_port'
-                    }
-                
-                # Priority 2: Binary file data
-                if self.bin_file_data:
-                    # TODO: Parse binary file data into channels
-                    # For now, return empty data to avoid errors
-                    return {
-                        'channels': {},
-                        'timestamp': time.time(),
-                        'sampling_rate': 100000,
-                        'source': 'bin_file'
-                    }
-                
-                # Priority 3: CSV/TXT file data
-                if self.file_data:
-                    return {
-                        'channels': self.file_data,
-                        'timestamp': time.time(),
-                        'sampling_rate': 100000,
-                        'source': 'file'
-                    }
-                
-                # Generate sample data with smooth, dynamic waveforms
-                current_time = time.time()
-                time_data = np.linspace(0, 0.01, 1000)  # 10ms window
-                
-                # Generate sample waveforms for enabled channels
-                channels_data = {}
-                
-                for ch_idx in range(4):
-                    # Check if channel is enabled in the scope display
-                    channel_enabled = False
-                    if hasattr(self.parent, 'scope_display') and self.parent.scope_display:
-                        if hasattr(self.parent.scope_display, 'channel_enabled') and len(self.parent.scope_display.channel_enabled) > ch_idx:
-                            channel_enabled = self.parent.scope_display.channel_enabled[ch_idx]
-                    
-                    if channel_enabled:
-                        # Generate different waveforms for each channel with smooth variations
-                        if ch_idx == 0:
-                            # CH1: Smooth sine wave with varying frequency and amplitude
-                            base_freq = 50
-                            freq_variation = 10 * np.sin(current_time * 0.3)
-                            amp_variation = 0.1 * np.sin(current_time * 0.7)
-                            freq = base_freq + freq_variation
-                            voltage_data = np.sin(2 * np.pi * freq * time_data) * (1 + amp_variation)
-                        elif ch_idx == 1:
-                            # CH2: Square wave with smooth transitions
-                            base_freq = 100
-                            freq_variation = 20 * np.sin(current_time * 0.4)
-                            freq = base_freq + freq_variation
-                            voltage_data = np.sign(np.sin(2 * np.pi * freq * time_data)) * 0.5
-                        elif ch_idx == 2:
-                            # CH3: Triangle wave with smooth variations
-                            base_freq = 200
-                            freq_variation = 50 * np.sin(current_time * 0.2)
-                            freq = base_freq + freq_variation
-                            voltage_data = 2 * np.abs(2 * (time_data * freq - np.floor(time_data * freq + 0.5))) - 1
-                        else:
-                            # CH4: Low-noise signal with smooth variations
-                            base_freq = 80
-                            freq_variation = 15 * np.sin(current_time * 0.5)
-                            freq = base_freq + freq_variation
-                            # Generate smooth signal with minimal noise
-                            clean_signal = np.sin(2 * np.pi * freq * time_data) * 0.3
-                            # Add very small amount of noise for realism
-                            noise_level = 0.02
-                            voltage_data = clean_signal + np.random.normal(0, noise_level, len(time_data))
-                        
-                        # Apply noise reduction for smoother plotting
-                        voltage_data = self.apply_noise_reduction(ch_idx, voltage_data)
-                        
-                        # Use numeric channel keys that PyQtGraph expects (0, 1, 2, 3)
-                        # PyQtGraph expects 'voltage_data' and 'time_data' keys
-                        channels_data[ch_idx] = {
-                            'time_data': time_data,
-                            'voltage_data': voltage_data,
-                            'enabled': True
-                        }
-                
-                return {
-                    'channels': channels_data,
-                    'timestamp': current_time,
-                    'sampling_rate': 100000,  # 100kHz
-                    'source': 'generated'
-                }
-        
-        return DataSourceManager(self)
-    
-    def initialize_backend_manager(self):
-        """Initialize backend manager for data acquisition"""
-        try:
-            from OSCILOSCOPEV3_Backend import OSCILOSCOPEV3_Backend
-            self.backend_manager = OSCILOSCOPEV3_Backend()
-            print("✅ Backend manager initialized successfully")
-            
-            # CRITICAL: Connect backend to display for real-time plotting
-            if hasattr(self, 'scope_display') and self.scope_display:
-                # Replace the demo data source with backend data source
-                self.scope_display.data_source_manager = self.backend_manager
-                self.scope_display.backend_enabled = True
-                print("✅ CONNECTED: Backend data source linked to display")
-                
-                # CRITICAL: Connect signal-slot pipeline for real-time updates
-                if hasattr(self.backend_manager, 'data_updated') and hasattr(self.scope_display, 'onBackendDataUpdated'):
-                    # Disconnect any existing connections first
-                    try:
-                        self.backend_manager.data_updated.disconnect()
-                    except TypeError:
-                        pass  # No existing connections
-                    
-                    # Connect the signal to the slot
-                    self.backend_manager.data_updated.connect(self.scope_display.onBackendDataUpdated)
-                    print("📡 SIGNAL PIPELINE: Connected backend dataUpdated signal to display slot")
-                    
-                    # Connect signal to main window for math calculations
-                    self.backend_manager.data_updated.connect(self.onBackendDataUpdated)
-                    print("📡 SIGNAL PIPELINE: Connected backend dataUpdated signal to main window")
-                else:
-                    print("⚠️ WARNING: Signal-slot pipeline not available")
-                    print(f"⚠️ backend_manager.data_updated exists: {hasattr(self.backend_manager, 'data_updated')}")
-                    print(f"⚠️ scope_display.onBackendDataUpdated exists: {hasattr(self.scope_display, 'onBackendDataUpdated')}")
-            
-            # Initialize timer for data updates (backup timer)
-            self.backend_manager.timer = QTimer()
-            self.backend_manager.timer.timeout.connect(self.update_display_data)
-            
-        except ImportError:
-            print("⚠️ Backend manager not available")
-            # Create a mock backend manager
-            self.backend_manager = type('MockBackend', (), {
-                'timer': QTimer(),
-                'set_global_tdiv': lambda x: print(f"Mock: set tdiv to {x}"),
-                'set_global_trigger_level': lambda x: print(f"Mock: set trigger level to {x}"),
-                'toggle_global_trigger': lambda: print("Mock: toggle trigger"),
-                'set_trigger_source': lambda x: print(f"Mock: set trigger source to {x}"),
-                'set_global_trigger_mode': lambda x: print(f"Mock: set trigger mode to {x}"),
-                'set_global_trigger_edge': lambda x: print(f"Mock: set trigger edge to {x}"),
-                'set_math_enabled': lambda x: print(f"Mock: set math enabled to {x}")
-            })()
-    
-    def update_display_data(self):
-        """Update display with new data from backend (backup timer method)"""
-        if hasattr(self, 'scope_display') and self.scope_display:
-            # This is now a backup method - real updates come via signals
-            print("🔄 BACKUP: Timer-based update (signals should be handling updates)")
-            
-            # Only update if backend is not active (fallback mode)
-            if hasattr(self, 'backend_manager') and not getattr(self.backend_manager, 'is_active', False):
-                # Generate sample data for demonstration
-                import numpy as np
-                time_data = np.linspace(0, 1, 1000)
-                voltage_data = np.sin(2 * np.pi * 50 * time_data)  # 50Hz sine wave
-                
-                # Update measurements with sample data
-                self.update_sample_measurements(voltage_data)
-    
-    def onBackendDataUpdated(self, display_data):
-        """FLICKERING FIX: Buffer backend data updates to prevent race conditions"""
-        try:
-            # Buffer the data instead of processing immediately
-            self.pending_backend_data = display_data
-            
-            # Process measurements immediately (lightweight operation)
-            if 'error' not in display_data:
-                channels_data = display_data.get('channels', {})
-                print(f"📡 MAIN: Buffered {len(channels_data)} channels for synchronized update")
-                
-                # Update measurements for each channel (lightweight - no plotting)
-                for ch_idx, channel_data in channels_data.items():
-                    if isinstance(ch_idx, int) and 0 <= ch_idx < 4:
-                        voltage_data = channel_data.get('voltage_data', [])
-                        time_data = channel_data.get('time_data', [])
-                        
-                        if len(voltage_data) > 0 and len(time_data) > 0:
-                            # Calculate measurements for this channel
-                            measurements = self.calculateMeasurementsFromVoltageData(
-                                voltage_data, time_data, f"CH{ch_idx+1}"
-                            )
-                            
-                            # Update measurement display
-                            self.updateMultiChannelMeasurements({ch_idx: measurements})
-            
-        except Exception as e:
-            print(f"❌ BACKEND DATA ERROR: {e}")
-            import traceback
-            traceback.print_exc()
-    
-    def synchronizedUpdate(self):
-        """ANTI-FLICKERING: 30 FPS Master synchronized update for smooth plotting"""
-        try:
-            # Prevent overlapping updates
-            if self.update_lock:
-                return
 
-            self.update_lock = True
-            current_time = time.time()
+        
+        # Application state
+        self.is_running = True  # Track run/stop state - start in running state since data acquisition starts automatically
+        
+        
+        # CRITICAL: Initialize DPI manager first to get proper screen detection
+        dpi_manager.initialize()
+        print("✅ DPI Manager initialized with actual screen detection")
 
-            # Process pending backend data efficiently
-            if self.pending_backend_data:
-                self.processPendingBackendData()
-                self.pending_backend_data = None
+        # Initialize display elements (fonts, etc.)
+        self.initializeDisplays()
 
-            # ANTI-FLICKERING: 30 FPS update timing (33ms intervals) - optimal for smooth plotting
-            time_since_last = current_time - self.last_successful_update
-            if time_since_last >= 0.030:  # 30 FPS = 33ms - prevents overload
-                if hasattr(self, 'scope_display') and self.scope_display:
-                    # Coordinate display updates to prevent conflicts
-                    if hasattr(self.scope_display, 'coordinatedUpdate'):
-                        self.scope_display.coordinatedUpdate()
+        # Set responsive window sizing with automatic resolution detection
+        self.setupResponsiveWindow()
 
-                self.last_successful_update = current_time
+        # Enable high DPI awareness
+        self.setAttribute(Qt.WA_AcceptTouchEvents)
+        
+        # Initialize centralized config manager and clean startup configuration
+        from config_manager import OscilloscopeConfigManager
+        self.config_manager = OscilloscopeConfigManager()
+        self.config_file_path = self.config_manager.config_file_path
+        
+        # Clean configuration on startup
+        # DISABLED: Don't clean existing configuration to preserve user settings
+        # self.cleanStartupConfiguration()
+        print("🔧 STARTUP: Preserving existing configuration")
+        
+        # Initialize OSCILOSCOPEV3 Backend Manager
+        from OSCILOSCOPEV3_Backend import OSCILOSCOPEV3_Backend
+        self.backend_manager = OSCILOSCOPEV3_Backend()
+        self.trigger_system = self.backend_manager  # Use backend as trigger system
+        print("✅ BACKEND: OSCILOSCOPEV3 Backend Manager initialized")
 
-        except Exception as e:
-            print(f"❌ SYNC ERROR: {e}")
-        finally:
-            self.update_lock = False
-
-    def processPendingBackendData(self):
-        """Process buffered backend data to prevent race conditions"""
-        try:
-            if self.pending_backend_data and hasattr(self, 'scope_display'):
-                # Use throttled display update to prevent flickering
-                self.display_throttler.throttle_call(
-                    lambda: self.scope_display.onBackendDataUpdated(self.pending_backend_data)
-                )
-        except Exception as e:
-            print(f"❌ PENDING DATA ERROR: {e}")
-    
-    def update_sample_measurements(self, voltage_data):
-        """Update measurements with sample data"""
-        import numpy as np
+        # Initialize trigger system with default settings
+        self.initializeTriggerSystem()
+        
+                
+        # Configuration file management - use config manager
+        self.last_config_modified = self.getConfigFileModificationTime()
+        
+        # Start config file monitoring timer
+        self.config_monitor_timer = QTimer()
+        self.config_monitor_timer.timeout.connect(self.checkConfigurationFileChanges)
+        # Temporarily disable file monitoring to prevent race conditions
+        # self.config_monitor_timer.start(1000)  # Check every second
+        print("🚫 Configuration file monitoring disabled to prevent race conditions")
+        
+        # Channel data storage for multi-channel support
+        self.channel_data = [[] for _ in range(4)]  # 4 channels
+        self.channel_enabled = [False, False, False, False]  # All channels disabled until assigned
+        self.channel_voltage_div = [1.0, 1.0, 1.0, 1.0]  # V/div for each channel
+        
+        # Time/Voltage division settings with range multipliers
+        self.time_div_base = 1.0  # Base time division value (ms)
+        self.time_div_range = 0  # Range multiplier exponent (-2 to +2, where 0 = x1, +1 = x10, -1 = x0.1)
+        
+        # New discrete voltage division system
+        self.voltage_steps = [0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0]  # Discrete voltage steps
+        self.voltage_step_index = 3  # Start at 1.0V (index 3)
+        self.voltage_range_multipliers = [0.1, 1.0, 10.0, 100.0, 1000.0]  # Range multipliers
+        self.voltage_range_index = 1  # Start at 1x multiplier (index 1)
+        self.voltage_div_base = 1.0  # Current voltage division value (V)
+        self.voltage_div_range = 0  # Legacy: Range multiplier: 0 = volts, 1 = millivolts
+        
+        # Measurement data
         self.current_measurements = {
-            'vmax': float(np.max(voltage_data)),
-            'vmin': float(np.min(voltage_data)),
-            'vpp': float(np.max(voltage_data) - np.min(voltage_data)),
-            'vrms': float(np.sqrt(np.mean(voltage_data**2))),
-            'vavg': float(np.mean(voltage_data)),
-            'frequency': 50.0,  # Sample frequency
-            'amplitude': float(np.max(voltage_data) - np.min(voltage_data)) / 2
+            'frequency': 0.0,
+            'period': 0.0,
+            'vmax': 0.0,
+            'vmin': 0.0,
+            'vpp': 0.0,
+            'vrms': 0.0,
+            'vavg': 0.0,
+            'amplitude': 0.0
         }
+        
+        # Multi-channel measurements storage
+        self.multi_channel_measurements = {}
+        
+        # Last frequency string for hysteresis
+        self.last_freq_str = "0.0 Hz"
+        
+        # Set custom theme with specified colors
+        border_radius = dpi_manager.scale_size(8)
+        self.setStyleSheet(f"""
+            QMainWindow {{
+                background: #ACAEAE;
+                color: rgba(40, 40, 40, 0.95);
+            }}
+            QWidget {{
+                color: rgba(40, 40, 40, 0.95);
+            }}
+            QScrollArea {{
+                border: none;
+                background: transparent;
+            }}
+            QScrollBar:vertical {{
+                background: rgba(74, 74, 74, 0.8);
+                width: {dpi_manager.scale_size(10)}px;
+                border-radius: {dpi_manager.scale_size(5)}px;
+                border: none;
+            }}
+            QScrollBar::handle:vertical {{
+                background: rgba(160, 160, 160, 0.9);
+                border-radius: {dpi_manager.scale_size(4)}px;
+                min-height: {dpi_manager.scale_size(20)}px;
+                border: none;
+            }}
+            QScrollBar::handle:vertical:hover {{
+                background: rgba(180, 180, 180, 0.9);
+            }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+                border: none;
+                background: none;
+            }}
+        """)
+        
+        #self.setupUI()
+        
+        # Update knob value display after UI widgets are created
+        self.setup_new_ui()
+        self.connect_controls_to_backend()
+        self.initialize_discrete_voltage_system()
+        self.updateTerminalDisplay()
     
-    def start_data_acquisition(self):
-        """Start data acquisition timer"""
-        if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'timer'):
-            self.backend_manager.timer.start(100)  # Update every 100ms
-            self.is_running = True
-            print("✅ Data acquisition started")
-    
-    def openConfigurationDialog(self):
-        """Open configuration dialog"""
+    def setupWindowIcon(self):
+        """Setup custom window icon with multiple format support and fallback"""
         try:
-            from configuration_dialog import ConfigurationDialog
-            dialog = ConfigurationDialog(self)
-            if dialog.exec_() == dialog.Accepted:
-                print("✅ Configuration updated")
-                # TODO: Apply configuration changes
-        except ImportError:
-            print("⚠️ Configuration dialog not available")
-            # Simple message box fallback
-            from PyQt5.QtWidgets import QMessageBox
-            msg = QMessageBox()
-            msg.setWindowTitle("Configuration")
-            msg.setText("Configuration dialog is not available.\nPlease check if configuration_dialog.py exists.")
-            msg.exec_()
-    
+            # List of possible icon files to try (in order of preference)
+            icon_files = [
+                "Keltron-Logo.ico",
+            ]
+
+            # Try to load icon from files
+            icon_loaded = False
+            for icon_file in icon_files:
+                if os.path.exists(icon_file):
+                    try:
+                        icon = QIcon(icon_file)
+                        if not icon.isNull():
+                            self.setWindowIcon(icon)
+                            print(f"✅ Window icon loaded: {icon_file}")
+                            icon_loaded = True
+                            break
+                    
+                    except Exception as e:
+                        print(f"⚠️ Failed to load icon {icon_file}: {e}")
+        except Exception as e:
+            print(f"❌ Window icon setup error: {e}") 
+
+##setupresponsivewindow 660-691
+
+    def setupResponsiveWindow(self):
+        """Setup responsive window sizing based on screen resolution and DPI"""
+        # Get optimal window dimensions
+        optimal_width, optimal_height = dpi_manager.get_optimal_window_size()
+        min_width, min_height = dpi_manager.get_minimum_window_size()
+
+        # FIXED: Ensure splitter minimums (graph 600 + controls 350 + margins 50 = 1000 min)
+        min_width = max(min_width, 1000)  # Graph 600 + Controls 350 + Handle/Margins 50
+        min_height = max(min_height, 600)
+
+        # Set minimum size to ensure all controls are always visible
+        self.setMinimumSize(min_width, min_height)
+
+        # NEW: Set initial size to ensure full visibility
+        initial_width = max(optimal_width, 1200)  # Ensure enough space for both panels
+        initial_height = max(optimal_height, 800)
+        self.resize(initial_width, initial_height)
+
+        # Center window on screen
+        screen = QGuiApplication.primaryScreen()
+        if screen:
+            screen_geometry = screen.availableGeometry()
+            x = (screen_geometry.width() - initial_width) // 2
+            y = (screen_geometry.height() - initial_height) // 2
+            self.move(max(0, x), max(0, y))
+
+        print(f"DEBUG: Responsive Window Setup:")
+        print(f"  Minimum size: {min_width}x{min_height}")
+        print(f"  Initial size: {initial_width}x{initial_height}")
+        print(f"  Screen breakpoint: {dpi_manager.get_current_breakpoint()}")
+        print(f"  Compact layout: {dpi_manager.should_use_compact_layout()}")
+        print(f"  Vertical layout: {dpi_manager.should_use_vertical_layout()}")
+
+
     def initialize_discrete_voltage_system(self):
         """Initialize the new discrete voltage system"""
         # New discrete voltage division system
@@ -827,6 +509,42 @@ class MainWindow(QMainWindow):
         
         # Add the oscilloscope frame to the main layout
         self.mainVerticalLayout.addWidget(self.oscilloscopeFrame)
+
+        USE_PYQTGRAPH = True
+
+        if USE_PYQTGRAPH:
+            self.scope_display = PyQtGraphOscilloscopeDisplay()
+            self.scope_display.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            
+            # Connect backend manager to display
+            self.scope_display.data_source_manager = self.backend_manager
+            
+            # Activate backend and enable display integration
+            try:
+                config = self.config_manager.get_config()
+                self.backend_manager.load_config()
+                self.scope_display.backend_enabled = True
+                
+                # Synchronize channel states
+                backend_channels = config.get('channels', {})
+                for i in range(4):
+                    channel_key = f'channel_{i}'
+                    if channel_key in backend_channels:
+                        backend_enabled = backend_channels[channel_key].get('enabled', False)
+                        self.channel_enabled[i] = backend_enabled
+                        self.scope_display.setChannelEnabled(i, backend_enabled)
+                
+                # Connect backend data updates
+                self.backend_manager.data_updated.connect(self.scope_display.onBackendDataUpdated)
+                self.backend_manager.data_updated.connect(self.onBackendDataUpdated)
+                
+            except Exception as e:
+                print(f"❌ BACKEND: Error during activation - {e}")
+        else:
+            self.scope_display = ResponsiveOscilloscopeDisplay()
+
+
+        
         
         # Note: Menu bar and status bar are already created by parent class
         
@@ -2273,6 +1991,10 @@ class MainWindow(QMainWindow):
         self.Default_Toggle_Button = ResponsiveStyledButton("DEFAULT", "default")
         self.Default_Toggle_Button.setToolTip("Default Settings (D)")
         
+        # UNDO Button
+        self.Undo_Toggle_Button = ResponsiveStyledButton("UNDO", "undo")
+        self.Undo_Toggle_Button.setToolTip("Undo Last Action (U)")
+        
         # CONFIG Button
         self.Config_Toggle_Button = ResponsiveStyledButton("CONFIG", "config")
         self.Config_Toggle_Button.setToolTip("Configuration Settings (C)")
@@ -2283,6 +2005,7 @@ class MainWindow(QMainWindow):
         self.controlHorizontalLayout.addWidget(self.Measure_Toggle_Button)
         self.controlHorizontalLayout.addWidget(self.Auto_Toggle_Button)
         self.controlHorizontalLayout.addWidget(self.Default_Toggle_Button)
+        self.controlHorizontalLayout.addWidget(self.Undo_Toggle_Button)
         self.controlHorizontalLayout.addWidget(self.Config_Toggle_Button)
         
     def create_menu_bar(self):
@@ -2293,14 +2016,9 @@ class MainWindow(QMainWindow):
         # File menu
         self.menuFile = self.menubar.addMenu("File")
         self.actionLoad_Waveform = QAction("Load Waveform", self)
-        self.actionLoad_Binary = QAction("Load Binary File", self)
-        self.actionConnect_COM = QAction("Connect COM Port", self)
         self.actionConfiguration = QAction("Configuration", self)
         self.actionExit = QAction("Exit", self)
         self.menuFile.addAction(self.actionLoad_Waveform)
-        self.menuFile.addAction(self.actionLoad_Binary)
-        self.menuFile.addAction(self.actionConnect_COM)
-        self.menuFile.addSeparator()
         self.menuFile.addAction(self.actionConfiguration)
         self.menuFile.addAction(self.actionExit)
         
@@ -2329,172 +2047,49 @@ class MainWindow(QMainWindow):
         self.menuHelp = self.menubar.addMenu("Help")
         self.actionAbout = QAction("About", self)
         self.menuHelp.addAction(self.actionAbout)
-        
-        # Connect menu actions
-        self.connect_menu_actions()
-        
-    def connect_menu_actions(self):
-        """Connect menu actions to their handlers"""
-        # File menu actions
-        self.actionLoad_Waveform.triggered.connect(self.loadWaveformFile)
-        self.actionLoad_Binary.triggered.connect(self.loadBinaryFile)
-        self.actionConnect_COM.triggered.connect(self.connectCOMPort)
-        self.actionConfiguration.triggered.connect(self.openConfigurationDialog)
-        self.actionExit.triggered.connect(self.close)
-        
-        # Edit menu actions
-        self.actionUndo.triggered.connect(self.undoAction)
-        self.actionReset_Settings.triggered.connect(self.defaultSettings)
-        
-        # View menu actions
-        self.actionToggle_FFT_Panel.triggered.connect(self.toggleFFTPanel)
-        self.actionToggle_Measurements.triggered.connect(self.toggleMeasurementsPanel)
-        
-        # Tools menu actions
-        self.actionAuto_SetUp.triggered.connect(self.autoSetup)
-        self.actionClear_Display.triggered.connect(self.clearDisplay)
-        
-        # Help menu actions
-        self.actionAbout.triggered.connect(self.showAboutDialog)
-        
-    def loadWaveformFile(self):
-        """Load waveform file and plot it"""
-        from PyQt5.QtWidgets import QFileDialog
-        file_path, _ = QFileDialog.getOpenFileName(
-            self, "Load Waveform", "", "Waveform Files (*.csv *.txt *.dat);;All Files (*)"
-        )
-        if file_path:
-            print(f"📁 Loading waveform from: {file_path}")
-            self.load_and_plot_file(file_path)
-    
-    def load_and_plot_file(self, file_path):
-        """Load waveform file and plot it on the oscilloscope"""
+
+    def synchronizedUpdate(self):
+        """ANTI-FLICKERING: 30 FPS Master synchronized update for smooth plotting"""
         try:
-            import numpy as np
-            import pandas as pd
-            
-            # Try to load as CSV first
-            if file_path.endswith('.csv'):
-                data = pd.read_csv(file_path)
-                if 'time' in data.columns and 'voltage' in data.columns:
-                    time_data = data['time'].values
-                    voltage_data = data['voltage'].values
-                elif len(data.columns) >= 2:
-                    time_data = data.iloc[:, 0].values
-                    voltage_data = data.iloc[:, 1].values
-                else:
-                    raise ValueError("CSV file must have at least 2 columns")
-            
-            # Try to load as text file
-            elif file_path.endswith(('.txt', '.dat')):
-                data = np.loadtxt(file_path)
-                if data.ndim == 2 and data.shape[1] >= 2:
-                    time_data = data[:, 0]
-                    voltage_data = data[:, 1]
-                else:
-                    raise ValueError("Text file must have at least 2 columns")
-            
-            else:
-                raise ValueError("Unsupported file format")
-            
-            # Plot the loaded data on CH1
-            if hasattr(self, 'scope_display') and self.scope_display:
-                # Enable CH1 if not already enabled
-                self.scope_display.channel_enabled[0] = True
-                
-                # Update the data source manager with file data
-                self.scope_display.data_source_manager.file_data = {
-                    0: {  # Use numeric key 0 that PyQtGraph expects
-                        'time_data': time_data,
-                        'voltage_data': voltage_data,
-                        'enabled': True
-                    }
-                }
-                
-                print(f"✅ Loaded {len(time_data)} data points from {file_path}")
-                print(f"📊 Time range: {time_data[0]:.6f}s to {time_data[-1]:.6f}s")
-                print(f"📊 Voltage range: {np.min(voltage_data):.3f}V to {np.max(voltage_data):.3f}V")
-                
-                # CRITICAL: Force immediate waveform generation and display update
-                if hasattr(self.scope_display, 'generateChannelWaveforms'):
-                    self.scope_display.generateChannelWaveforms()
-                    print("🔄 FORCED: Channel waveforms generated")
-                
-                # Force display refresh
-                self.scope_display.update()
-                self.scope_display.repaint()
-                print("🔄 FORCED: Display refreshed")
-                
+            # Prevent overlapping updates
+            if self.update_lock:
+                return
+
+            self.update_lock = True
+            current_time = time.time()
+
+            # Process pending backend data efficiently
+            if self.pending_backend_data is not None:
+                self.processPendingBackendData()
+                self.pending_backend_data = None
+
+            # ANTI-FLICKERING: 30 FPS update timing (33ms intervals) - optimal for smooth plotting
+            time_since_last = current_time - self.last_successful_update
+            if time_since_last >= 0.030:  # 30 FPS = 33ms - prevents overload
+                if hasattr(self, 'scope_display') and self.scope_display:
+                    # Coordinate display updates to prevent conflicts
+                    if hasattr(self.scope_display, 'coordinatedUpdate'):
+                        self.scope_display.coordinatedUpdate()
+
+                self.last_successful_update = current_time
+
         except Exception as e:
-            print(f"❌ Error loading file {file_path}: {e}")
-            from PyQt5.QtWidgets import QMessageBox
-            msg = QMessageBox()
-            msg.setWindowTitle("Error")
-            msg.setText(f"Failed to load waveform file:\n{str(e)}")
-            msg.exec_()
-    
-    def loadBinaryFile(self):
-        """Load binary file and plot it"""
-        from PyQt5.QtWidgets import QFileDialog
-        file_path, _ = QFileDialog.getOpenFileName(
-            self, "Load Binary File", "", "Binary Files (*.bin *.dat);;All Files (*)"
-        )
-        if file_path:
-            print(f"📁 Loading binary file from: {file_path}")
-            if hasattr(self, 'scope_display') and self.scope_display:
-                success = self.scope_display.data_source_manager.load_bin_file(file_path)
-                if success:
-                    print("✅ Binary file loaded successfully")
-                    # Enable CH1 for display
-                    self.scope_display.channel_enabled[0] = True
-                else:
-                    print("❌ Failed to load binary file")
-    
-    def connectCOMPort(self):
-        """Connect to COM port for live data"""
-        from PyQt5.QtWidgets import QInputDialog, QMessageBox
-        
-        # Get COM port from user
-        port, ok = QInputDialog.getText(self, "COM Port Connection", 
-                                       "Enter COM port (e.g., COM3):")
-        if ok and port:
-            if hasattr(self, 'scope_display') and self.scope_display:
-                success = self.scope_display.data_source_manager.connect_com_port(port)
-                if success:
-                    # Enable CH1 for live data display
-                    self.scope_display.channel_enabled[0] = True
-                    msg = QMessageBox()
-                    msg.setWindowTitle("Success")
-                    msg.setText(f"Connected to {port} successfully!")
-                    msg.exec_()
-                else:
-                    msg = QMessageBox()
-                    msg.setWindowTitle("Error")
-                    msg.setText(f"Failed to connect to {port}")
-                    msg.exec_()
-    
-    def undoAction(self):
-        """Undo last action"""
-        print("↩️ Undo action triggered")
-        # TODO: Implement undo functionality
-    
-    def toggleFFTPanel(self):
-        """Toggle FFT panel visibility"""
-        print("📊 Toggle FFT panel")
-        # TODO: Implement FFT panel toggle
-    
-    def toggleMeasurementsPanel(self):
-        """Toggle measurements panel visibility"""
-        print("📏 Toggle measurements panel")
-        # TODO: Implement measurements panel toggle
-    
-    def showAboutDialog(self):
-        """Show about dialog"""
-        from PyQt5.QtWidgets import QMessageBox
-        msg = QMessageBox()
-        msg.setWindowTitle("About Keltron Virtual Oscilloscope")
-        msg.setText("Keltron Virtual Oscilloscope\nVersion 1.0\n\nA professional virtual oscilloscope application.")
-        msg.exec_()
+            print(f"❌ SYNC ERROR: {e}")
+        finally:
+            self.update_lock = False
+
+    def processPendingBackendData(self):
+        """Process buffered backend data to prevent race conditions"""
+        try:
+            if self.pending_backend_data and hasattr(self, 'scope_display'):
+                # Use throttled display update to prevent flickering
+                self.display_throttler.throttle_call(
+                    lambda: self.scope_display.onBackendDataUpdated(self.pending_backend_data)
+                )
+        except Exception as e:
+            print(f"❌ PENDING DATA ERROR: {e}")
+
+
         
     def create_status_bar(self):
         """Create status bar"""
@@ -2607,118 +2202,53 @@ class MainWindow(QMainWindow):
         if hasattr(self, 'Default_Toggle_Button'):
             self.Default_Toggle_Button.clicked.connect(self.defaultSettings)
         
-        # Connect CONFIG button
-        if hasattr(self, 'Config_Toggle_Button'):
-            self.Config_Toggle_Button.clicked.connect(self.openConfiguration)
+        if hasattr(self, 'Undo_Toggle_Button'):
+            self.Undo_Toggle_Button.clicked.connect(self.undoLastAction)
+            
+            # Connect CONFIG button
+            self.Config_Toggle_Button.clicked.connect(self.openConfigurationDialog)
         
         # Setup keyboard shortcuts for control panel buttons
         self.setup_control_button_shortcuts()
-        
-        # Setup keyboard shortcuts for channel toggle buttons
-        self.setup_channel_button_shortcuts()
-        
-        # Setup keyboard shortcuts for FFT and Math buttons
-        self.setup_fft_math_shortcuts()
     
     def setup_control_button_shortcuts(self):
         """Setup keyboard shortcuts for control panel buttons to match existing oscilloscope behavior"""
         from PyQt5.QtWidgets import QShortcut
         from PyQt5.QtGui import QKeySequence
         
-        # Override parent class shortcuts to connect to our new buttons
         # S - Run/Stop (trigger button click to maintain state consistency)
         if hasattr(self, 'Stop_Run_Toggle_Button'):
-            # Remove parent shortcut if it exists
-            if hasattr(self, 'run_stop_shortcut'):
-                self.run_stop_shortcut.setEnabled(False)
             self.control_run_stop_shortcut = QShortcut(QKeySequence("S"), self)
             self.control_run_stop_shortcut.activated.connect(self.Stop_Run_Toggle_Button.click)
         
         # R - Clear
         if hasattr(self, 'Clear_Toggle_Button'):
-            # Remove parent shortcut if it exists
-            if hasattr(self, 'clear_shortcut'):
-                self.clear_shortcut.setEnabled(False)
             self.control_clear_shortcut = QShortcut(QKeySequence("R"), self)
             self.control_clear_shortcut.activated.connect(self.Clear_Toggle_Button.click)
         
         # M - Measure
         if hasattr(self, 'Measure_Toggle_Button'):
-            # Remove parent shortcut if it exists
-            if hasattr(self, 'measure_shortcut'):
-                self.measure_shortcut.setEnabled(False)
             self.control_measure_shortcut = QShortcut(QKeySequence("M"), self)
             self.control_measure_shortcut.activated.connect(self.Measure_Toggle_Button.click)
         
         # A - Auto
         if hasattr(self, 'Auto_Toggle_Button'):
-            # Remove parent shortcut if it exists
-            if hasattr(self, 'auto_shortcut'):
-                self.auto_shortcut.setEnabled(False)
             self.control_auto_shortcut = QShortcut(QKeySequence("A"), self)
             self.control_auto_shortcut.activated.connect(self.Auto_Toggle_Button.click)
         
         # D - Default
         if hasattr(self, 'Default_Toggle_Button'):
-            # Remove parent shortcut if it exists
-            if hasattr(self, 'default_shortcut'):
-                self.default_shortcut.setEnabled(False)
             self.control_default_shortcut = QShortcut(QKeySequence("D"), self)
             self.control_default_shortcut.activated.connect(self.Default_Toggle_Button.click)
         
-        # C - Config
-        if hasattr(self, 'Config_Toggle_Button'):
-            # Remove parent shortcut if it exists
-            if hasattr(self, 'config_shortcut'):
-                self.config_shortcut.setEnabled(False)
+        # U - Undo
+        if hasattr(self, 'Undo_Toggle_Button'):
+            self.control_undo_shortcut = QShortcut(QKeySequence("U"), self)
+            self.control_undo_shortcut.activated.connect(self.Undo_Toggle_Button.click)
+            
+            # CONFIG button shortcut
             self.control_config_shortcut = QShortcut(QKeySequence("C"), self)
             self.control_config_shortcut.activated.connect(self.Config_Toggle_Button.click)
-    
-    def setup_channel_button_shortcuts(self):
-        """Setup keyboard shortcuts for channel toggle buttons (1-4)"""
-        from PyQt5.QtWidgets import QShortcut
-        from PyQt5.QtGui import QKeySequence
-        
-        # Channel toggle button shortcuts (1-4)
-        for i in range(4):
-            button_name = f"CH{i+1}_Toggle_Button"
-            if hasattr(self, button_name):
-                button = getattr(self, button_name)
-                shortcut_key = str(i+1)  # "1", "2", "3", "4"
-                shortcut_name = f"channel_{i+1}_shortcut"
-                
-                # Create shortcut and connect to button click
-                shortcut = QShortcut(QKeySequence(shortcut_key), self)
-                shortcut.activated.connect(button.click)
-                setattr(self, shortcut_name, shortcut)
-                
-                print(f"🔗 Channel {i+1} shortcut: {shortcut_key} -> {button_name}")
-    
-    def setup_fft_math_shortcuts(self):
-        """Setup keyboard shortcuts for FFT and Math toggle buttons"""
-        from PyQt5.QtWidgets import QShortcut
-        from PyQt5.QtGui import QKeySequence
-        
-        # SHIFT+M - Math toggle button
-        if hasattr(self, 'mathFunctionButton'):
-            # Remove parent shortcut if it exists
-            if hasattr(self, 'math_toggle_shortcut'):
-                self.math_toggle_shortcut.setEnabled(False)
-            self.math_shortcut = QShortcut(QKeySequence("Shift+M"), self)
-            self.math_shortcut.activated.connect(self.mathFunctionButton.click)
-            print("🔗 Math shortcut: Shift+M -> mathFunctionButton")
-        
-        # SHIFT+F - FFT toggle button
-        if hasattr(self, 'FFT_Toggle'):
-            self.fft_shortcut = QShortcut(QKeySequence("Shift+F"), self)
-            self.fft_shortcut.activated.connect(self.FFT_Toggle.click)
-            print("🔗 FFT shortcut: Shift+F -> FFT_Toggle")
-    
-    def setupButtonShortcuts(self, clear_btn, measure_btn, auto_btn, default_btn, config_btn):
-        """Override parent setupButtonShortcuts to prevent conflicts with our new shortcuts"""
-        # Don't call parent method - we handle shortcuts in our own methods
-        print("🔗 SHORTCUTS: Overriding parent setupButtonShortcuts to prevent conflicts")
-        pass
     
     def update_xpos(self, channel_idx, dial):
         """Update X position for a channel using infinite dial"""
@@ -2912,11 +2442,6 @@ class MainWindow(QMainWindow):
             print("🧹 CLEAR: Display cleared successfully")
         else:
             print("⚠️ CLEAR: Display object not found or missing clearDisplay method")
-        
-        # Clear file data to return to generated data
-        if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'data_source_manager'):
-            self.scope_display.data_source_manager.file_data = None
-            print("🔄 CLEAR: Cleared file data, returning to generated waveforms")
         
         # Update terminal display to reflect cleared state
         if hasattr(self, 'updateTerminalDisplay'):
@@ -3120,6 +2645,57 @@ the measure button.
                 'vmax': 0.0, 'vmin': 0.0, 'vpp': 0.0, 
                 'vrms': 0.0, 'vavg': 0.0, 'frequency': 0.0, 'amplitude': 0.0
             }
+
+    def getActiveSamplingRate(self):
+        """Get the sampling rate of the currently active channel for accurate frequency calculation"""
+        try:
+            # Check if backend manager exists and has configuration
+            if not hasattr(self, 'backend_manager') or not self.backend_manager:
+                print("⚠️ SAMPLING RATE: No backend manager available, using default 8kHz")
+                return 8000  # Default fallback
+
+            # Get the first enabled channel's sampling rate
+            for channel_idx in range(4):  # CH1-CH4
+                if hasattr(self.backend_manager, 'channel_configs') and channel_idx < len(self.backend_manager.channel_configs):
+                    channel_config = self.backend_manager.channel_configs[channel_idx]
+
+                    # Check if channel is enabled and has sampling rate
+                    if (channel_config.get('enabled', False) and
+                        'sampling_rate' in channel_config):
+                        sampling_rate = channel_config['sampling_rate']
+                        print(f"📊 SAMPLING RATE: Using CH{channel_idx+1} rate: {sampling_rate}Hz")
+                        return sampling_rate
+
+            # If no enabled channels found, try to get from backend data
+            if hasattr(self.backend_manager, 'get_display_data'):
+                display_data = self.backend_manager.get_display_data()
+                for channel_idx in range(4):
+                    if channel_idx in display_data:
+                        channel_data = display_data[channel_idx]
+                        if (channel_data.get('enabled', False) and
+                            'frequency' in channel_data):
+                            # Use the channel's configured sampling rate if available
+                            sampling_rate = channel_data.get('sampling_rate', 8000)
+                            print(f"📊 SAMPLING RATE: From display data CH{channel_idx+1}: {sampling_rate}Hz")
+                            return sampling_rate
+
+            # Final fallback: check configuration file
+            if hasattr(self, 'config') and self.config:
+                for channel_key in ['CH1', 'CH2', 'CH3', 'CH4']:
+                    if (channel_key in self.config and
+                        self.config[channel_key].get('enabled', False)):
+                        sampling_rate = self.config[channel_key].get('sampling_rate', 8000)
+                        print(f"📊 SAMPLING RATE: From config {channel_key}: {sampling_rate}Hz")
+                        return sampling_rate
+
+            print("⚠️ SAMPLING RATE: No active channels found, using default 8kHz")
+            return 8000  # Default fallback
+
+        except Exception as e:
+            print(f"❌ SAMPLING RATE: Error getting sampling rate: {e}")
+            return 8000  # Safe fallback
+    
+
     
     def updateMultiChannelMeasurements(self, all_channel_measurements):
         """Update terminal display with measurements from multiple channels"""
@@ -3383,11 +2959,755 @@ Duty:     50.0%
         
         print("✅ DEFAULT: All controls reset to default/off states")
     
-    def openConfiguration(self):
-        """Open configuration dialog"""
-        self.openConfigurationDialog()
-        print("⚙️ Configuration dialog opened")
+    def undoLastAction(self):
+        """Undo last action"""
+        print("↩️ Undo last action")
     
+    def openConfigurationDialog(self):
+        """Open the configuration dialog"""
+        print("🔧 CONFIGURATION: openConfigurationDialog method called")
+        try:
+            print("🔧 CONFIGURATION: Creating ConfigurationDialog instance...")
+            from configuration_dialog import ConfigurationDialog
+            
+            dialog = ConfigurationDialog(parent=self)
+            print("🔧 CONFIGURATION: Dialog created, connecting signals...")
+            
+            # Connect dialog signals to backend activation
+            dialog.backendActivationRequested.connect(self.onBackendActivationRequested)
+            dialog.configurationChanged.connect(self.onConfigurationChanged)
+            
+            result = dialog.exec_()
+            print(f"🔧 Dialog result: {result} (Accepted={dialog.Accepted})")
+            
+            if result == dialog.Accepted:
+                print("✅ Configuration dialog completed - backend activation may have been triggered")
+            else:
+                print("❌ Configuration dialog was cancelled")
+                
+        except Exception as e:
+            import traceback
+            print(f"❌ Error in configuration dialog: {e}")
+            traceback.print_exc()
+    
+    def onConfigurationChanged(self):
+        """Handle configuration changes from the dialog (immediate reload)"""
+        print("🔄 Configuration changed signal received - reloading immediately...")
+        print("🔧 BACKEND UPDATE: Configuration change detected, applying to backend...")
+        try:
+            # Reload configuration from config manager
+            self.config_manager.reload()
+            
+            # CRITICAL FIX: Reactivate backend with new configuration
+            config = self.config_manager.get_config()
+            # OSCILOSCOPEV3 Backend auto-activates on initialization
+            self.backend_manager.reload_config()  # Reload configuration
+            success, message = True, "OSCILOSCOPEV3 Backend active"
+            if success:
+                print(f"✅ Backend reactivated with new configuration: {message}")
+                
+                # Connect backend to display
+                self.connectBackendToDisplay()
+                
+                # Update terminal display
+                self.updateTerminalDisplay()
+                
+                # Force immediate display update
+                QTimer.singleShot(100, self.updateDisplayWithBackendData)
+                print("🔧 BACKEND UPDATE: Backend reactivated and display refreshed")
+            else:
+                print(f"❌ Failed to reactivate backend: {message}")
+        except Exception as e:
+            import traceback
+            print(f"❌ Error auto-reloading configuration: {e}")
+            traceback.print_exc()
+    
+    def onBackendActivationRequested(self, config_data):
+        """Handle backend activation request from configuration dialog"""
+        print("🚀 BACKEND ACTIVATION: Request received from configuration dialog")
+        try:
+            # Activate backend with the provided configuration
+            # OSCILOSCOPEV3 Backend auto-activates on initialization
+            self.backend_manager.reload_config()  # Reload configuration
+            success, message = True, "OSCILOSCOPEV3 Backend active"
+            
+            if success:
+                print(f"✅ BACKEND ACTIVATION: {message}")
+                
+                # Update display to show backend data
+                self.connectBackendToDisplay()
+                
+                # Force immediate update
+                QTimer.singleShot(100, self.updateDisplayWithBackendData)
+                print("🔧 DISPLAY: Connected to backend data source")
+                
+            else:
+                print(f"❌ BACKEND ACTIVATION FAILED: {message}")
+                
+        except Exception as e:
+            print(f"❌ BACKEND ACTIVATION ERROR: {e}")
+            import traceback
+            traceback.print_exc()
+    
+    def connectBackendToDisplay(self):
+        """Connect backend data source to PyQtGraph display with signal-slot pipeline"""
+        try:
+            print("🔗 CONNECTING: Backend data to PyQtGraph display")
+            
+            if hasattr(self.scope_display, 'data_source_manager'):
+                # Replace the demo data source with backend data source
+                self.scope_display.data_source_manager = self.backend_manager
+                self.scope_display.backend_enabled = True
+                print("✅ CONNECTED: Backend data source linked to display")
+                
+                # CRITICAL: Connect signal-slot pipeline for real-time updates
+                if hasattr(self.backend_manager, 'data_updated') and hasattr(self.scope_display, 'onBackendDataUpdated'):
+                    # Disconnect any existing connections first
+                    try:
+                        self.backend_manager.data_updated.disconnect()
+                    except TypeError:
+                        pass  # No existing connections
+                    
+                    # Connect the signal to the slot
+                    self.backend_manager.data_updated.connect(self.scope_display.onBackendDataUpdated)
+                    print("📡 SIGNAL PIPELINE: Connected backend dataUpdated signal to display slot")
+
+                    # Connect signal to main window for math calculations
+                    self.backend_manager.data_updated.connect(self.onBackendDataUpdated)
+                    print("📡 SIGNAL PIPELINE: Connected backend dataUpdated signal to main window")
+                else:
+                    print("⚠️ WARNING: Signal-slot pipeline not available (missing signal or slot methods)")
+                    
+            else:
+                print("⚠️ WARNING: Display does not have data_source_manager attribute")
+                
+        except Exception as e:
+            print(f"❌ CONNECTION ERROR: {e}")
+            import traceback
+            traceback.print_exc()
+    
+    def updateDisplayWithBackendData(self):
+        """Force immediate display update using backend data with manual trigger"""
+        try:
+            print("🔄 UPDATING: Display with backend data via manual trigger")
+            
+            # Use the new manual trigger method for immediate update
+            if hasattr(self.backend_manager, 'trigger_immediate_update'):
+                self.backend_manager.trigger_immediate_update()
+                print("✅ MANUAL TRIGGER: Backend forced immediate data update and signal emission")
+            else:
+                # Fallback to old method
+                print("🔄 FALLBACK: Using legacy update method")
+                display_data = self.backend_manager.get_display_data()
+                
+                if 'error' not in display_data:
+                    print(f"✅ BACKEND DATA: Retrieved data for {len(display_data.get('channels', {}))} channels")
+                    
+                    # Update display with backend data
+                    if hasattr(self.scope_display, 'updateWaveformData'):
+                        self.scope_display.updateWaveformData()
+                        print("✅ DISPLAY: Waveform data updated")
+                else:
+                    print(f"⚠️ BACKEND DATA ERROR: {display_data['error']}")
+                
+        except Exception as e:
+            print(f"❌ DISPLAY UPDATE ERROR: {e}")
+            import traceback
+            traceback.print_exc()
+    
+    def getConfigFileModificationTime(self):
+        """Get the modification time of the configuration file"""
+        try:
+            if os.path.exists(self.config_file_path):
+                return os.path.getmtime(self.config_file_path)
+            return 0
+        except Exception as e:
+            print(f"Error getting config file modification time: {e}")
+            return 0
+    
+    def checkConfigurationFileChanges(self):
+        """Check if configuration file has been modified and reload if needed"""
+        try:
+            current_modified = self.getConfigFileModificationTime()
+            
+            # If file has been modified since last check
+            if current_modified > self.last_config_modified and current_modified > 0:
+                print("� Configuration file has been modified - reloading...")
+                self.reloadConfiguration()
+                self.last_config_modified = current_modified
+                
+        except Exception as e:
+            print(f"Error checking configuration file changes: {e}")
+    
+    def reloadConfiguration(self):
+        """Reload configuration from file and apply changes"""
+        try:
+            print("🔄 Reloading configuration from file...")
+            
+            # Reload configuration using the config manager
+            self.config_manager.reload()
+            config = self.config_manager.get_config()
+            
+            if not config:
+                print("❌ Failed to reload configuration")
+                return False
+            
+            print(f"✅ Configuration reloaded")
+            
+            # Apply the reloaded configuration to data source manager
+            self.applyConfigurationToDataSource()
+            
+            # Connect backend to display
+            self.connectBackendToDisplay()
+            
+            # Update display with new data sources
+            self.updateDisplayWithBackendData()
+            
+            # Update terminal display to reflect changes
+            self.updateTerminalDisplay()
+            
+            print("✅ Configuration reload completed successfully")
+            return True
+            
+        except Exception as e:
+            print(f"❌ Error reloading configuration: {e}")
+            import traceback
+            traceback.print_exc()
+            return False
+    
+    def forceConfigurationReload(self):
+        """Force an immediate configuration reload (for manual triggers)"""
+        print("🔄 Force reloading configuration...")
+        success = self.reloadConfiguration()
+        if success:
+            print("✅ Force reload successful")
+        else:
+            print("❌ Force reload failed")
+        return success
+    
+    def startBackendDataUpdates(self):
+        """Start timer for backend data updates"""
+        if not hasattr(self, 'data_update_timer'):
+            self.data_update_timer = QTimer()
+            print("Created data_update_timer")
+        if not self.data_update_timer.isActive():
+            # ANTI-FLICKERING: 30 FPS synchronized with master timer
+            self.data_update_timer.start(self.MASTER_UPDATE_INTERVAL)  # 30 FPS to match master
+            print(f"Started synchronized backend data updates at 30 FPS ({self.MASTER_UPDATE_INTERVAL}ms)")
+    
+    def stopBackendDataUpdates(self):
+        """Stop timer for backend data updates"""
+        if hasattr(self, 'data_update_timer') and self.data_update_timer.isActive():
+            self.data_update_timer.stop()
+            print("Stopped backend data updates")
+    
+    def loadPerChannelConfiguration(self):
+        """Load and apply per-channel configuration (v3.0 format)"""
+        try:
+            print("🔄 Loading per-channel configuration from config manager...")
+            
+            # Use config manager for authoritative config data
+            config = self.config_manager.get_config()
+            
+            # Check if this is v3.0 per-channel configuration
+            if config.get("version") == "3.0" and "channels" in config:
+                print("Loading per-channel configuration (v3.0)")
+                
+                # Initialize channel_enabled if it doesn't exist
+                if not hasattr(self, 'channel_enabled'):
+                    self.channel_enabled = [False, False, False, False]
+                
+                # CRITICAL FIX: Check if backend is already configured and channels synchronized
+                backend_already_configured = (hasattr(self, 'backend_manager') and 
+                                            self.backend_manager and 
+                                            hasattr(self.backend_manager, 'file_readers') and 
+                                            len(self.backend_manager.file_readers) > 0)
+                
+                # Additional checks for backend activity
+                backend_has_data_sources = (backend_already_configured and 
+                                          any(reader.is_open for reader in self.backend_manager.file_readers.values()))
+                
+                print(f"🔧 BACKEND CHECK: backend_manager exists: {hasattr(self, 'backend_manager')}")
+                print(f"🔧 BACKEND CHECK: has file_readers: {hasattr(self.backend_manager, 'file_readers') if hasattr(self, 'backend_manager') else False}")
+                print(f"🔧 BACKEND CHECK: file_readers count: {len(self.backend_manager.file_readers) if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'file_readers') else 0}")
+                print(f"🔧 BACKEND CHECK: backend_already_configured: {backend_already_configured}")
+                print(f"🔧 BACKEND CHECK: backend_has_data_sources: {backend_has_data_sources}")
+                
+                # Use the more comprehensive check
+                backend_already_configured = backend_has_data_sources
+                
+                if backend_already_configured:
+                    print("🔧 Backend already configured, preserving existing channel states")
+                    # Don't reset channels - backend sync already set them correctly
+                else:
+                    print("🔧 Backend not configured, checking current channel states...")
+                    # CRITICAL FIX: Check if any channels are currently enabled before resetting
+                    currently_enabled_channels = [i for i in range(4) if self.channel_enabled[i]]
+                    print(f"🔧 Currently enabled channels: {currently_enabled_channels}")
+                    
+                    if currently_enabled_channels:
+                        print("🔧 Channels are currently enabled, checking if they have active data...")
+                        # Check if channels have active data flow
+                        active_channels = []
+                        for ch in currently_enabled_channels:
+                            if (hasattr(self, 'scope_display') and 
+                                hasattr(self.scope_display, 'channel_enabled') and 
+                                self.scope_display.channel_enabled[ch]):
+                                active_channels.append(ch)
+                        
+                        print(f"🔧 Active channels with data: {active_channels}")
+                        
+                        if active_channels:
+                            print("🔧 PRESERVING active channels - skipping reset")
+                            # Skip the reset if we have active channels
+                        else:
+                            print("🔧 No active data found, proceeding with reset")
+                            # Disable all channels initially
+                            for ch in range(4):
+                                self.channel_enabled[ch] = False
+                                self.scope_display.setChannelEnabled(ch, False)
+                    else:
+                        print("🔧 No channels currently enabled, proceeding with reset")
+                        # Disable all channels initially
+                        for ch in range(4):
+                            self.channel_enabled[ch] = False
+                            self.scope_display.setChannelEnabled(ch, False)
+                
+                # Process each channel configuration
+                for ch in range(4):
+                    # CRITICAL FIX: Skip processing if backend is already configured
+                    if backend_already_configured:
+                        print(f"🔧 CH{ch+1}: Backend already configured, skipping redundant processing")
+                        continue
+                        
+                    channel_config = self.config_manager.get_channel(ch)
+                    if channel_config:
+                        source_type = channel_config.get("source_type", "unassigned")
+                        
+                        print(f"🔧 Processing CH{ch+1}: source_type={source_type}")
+                        
+                        if source_type.lower() == "com_port" or source_type.lower() == "comport":
+                            com_port = channel_config.get("com_port")
+                            if com_port:
+                                print(f"CH{ch+1}: Assigned to COM port {com_port}")
+                                self.channel_enabled[ch] = True
+                                self.scope_display.setChannelEnabled(ch, True)
+                                # Set data source manager for this channel
+                                # Connect COM port to backend channel manager
+                                if self.backend_manager and hasattr(self.backend_manager, 'channel_manager'):
+                                    success = self.backend_manager.channel_manager.assign_source_to_channel(ch, 'COMPort', com_port)
+                                else:
+                                    success = False
+                                print(f"🔧 COM assignment result for CH{ch+1}: {success}")
+                                if not success:
+                                    print(f"❌ Failed to assign COM port {com_port} to CH{ch+1}")
+                                    self.channel_enabled[ch] = False
+                                    self.scope_display.setChannelEnabled(ch, False)
+                                # else:
+                                #     print(f"⚠️ No data source manager available for CH{ch+1}")
+                                
+                                # Update UI state
+                                self.config_manager.set_channel_enabled(ch, True)
+                                
+                                # Force data refresh
+                                if self.channel_enabled[ch]:
+                                    QTimer.singleShot(200, lambda ch_idx=ch: self.force_channel_data_refresh(ch_idx))
+                        
+                        elif source_type.lower() == "file":
+                            file_path = channel_config.get("file_path")
+                            if file_path and os.path.exists(file_path):
+                                sampling_rate = int(channel_config.get("sampling_rate", 1000000))
+                                data_format = channel_config.get("data_format", "int16")
+                                bit_depth = channel_config.get("bit_depth", "8-bit")
+                                
+                                # Convert UI data format to backend format based on bit depth
+                                backend_format = "int16"  # Default
+                                
+                                if "8" in bit_depth:
+                                    if data_format == "Offset Binary":
+                                        backend_format = "uint8"  # 8-bit offset binary is unsigned
+                                    elif data_format == "2's Complement":
+                                        backend_format = "int8"
+                                    elif data_format == "Unsigned":
+                                        backend_format = "uint8"
+                                    else:
+                                        backend_format = "uint8"  # Default for 8-bit
+                                elif "16" in bit_depth:
+                                    if data_format == "Offset Binary":
+                                        backend_format = "int16"
+                                    elif data_format == "2's Complement":
+                                        backend_format = "int16"
+                                    elif data_format == "Unsigned":
+                                        backend_format = "uint16"
+                                    else:
+                                        backend_format = "int16"  # Default for 16-bit
+                                else:
+                                    backend_format = "int16"  # Default fallback
+                                
+                                print(f"CH{ch+1}: Assigned to file {file_path} (format: {data_format} -> {backend_format}, rate: {sampling_rate})")
+                                self.channel_enabled[ch] = True
+                                self.scope_display.setChannelEnabled(ch, True)
+                                # Set data source manager for this channel
+                                # Connect file source to backend channel manager
+                                if self.backend_manager and hasattr(self.backend_manager, 'channel_manager'):
+                                    success = self.backend_manager.channel_manager.assign_source_to_channel(ch, 'File', file_path, sampling_rate, backend_format)
+                                else:
+                                    success = False
+                                print(f"🔧 File assignment result for CH{ch+1}: {success}")
+                                if not success:
+                                    print(f"❌ Failed to assign file {file_path} to CH{ch+1}")
+                                    self.channel_enabled[ch] = False
+                                    self.scope_display.setChannelEnabled(ch, False)
+                                # else:
+                                #     print(f"⚠️ No data source manager available for CH{ch+1}")
+                                
+                                # Update UI state
+                                self.config_manager.set_channel_enabled(ch, True)
+                                
+                                # Force data refresh
+                                if self.channel_enabled[ch]:
+                                    QTimer.singleShot(200, lambda ch_idx=ch: self.force_channel_data_refresh(ch_idx))
+                            else:
+                                if file_path:
+                                    print(f"❌ CH{ch+1}: File source specified but file not found: {file_path}")
+                                else:
+                                    print(f"❌ CH{ch+1}: File source specified but no file path found")
+                        
+                        else:  # unassigned
+                            print(f"CH{ch+1}: Unassigned")
+                            self.channel_enabled[ch] = False
+                            self.scope_display.setChannelEnabled(ch, False)
+                            # Set data source manager to unassigned for this channel
+                            # Unassign channel from backend
+                            if self.backend_manager and hasattr(self.backend_manager, 'channel_manager'):
+                                self.backend_manager.channel_manager.assign_source_to_channel(ch, 'Unassigned')
+                            print(f"🔧 Channel {ch+1} set to unassigned (backend removed)")
+                            # print(f"🔧 CH{ch+1} set to unassigned in data source manager")
+                    else:
+                        print(f"CH{ch+1}: No configuration found, defaulting to unassigned")
+                        self.channel_enabled[ch] = False
+                        self.scope_display.setChannelEnabled(ch, False)
+                        # Set data source manager to unassigned for this channel
+                        # Backend data_source_manager removed
+                        # if self.data_source_manager:
+                        #     self.data_source_manager.set_channel_source_to_unassigned(ch)
+                        print(f"🔧 Channel {ch+1} set to unassigned (backend removed)")
+                        # print(f"🔧 CH{ch+1} defaulted to unassigned in data source manager")
+                
+                # Save updated configuration
+                self.config_manager.save()
+                
+                # Start backend data updates if any channels are assigned
+                any_assigned = any(self.channel_enabled)
+                if any_assigned:
+                    self.startBackendDataUpdates()
+                    print("Started backend data updates for assigned channels")
+                    # Stop demo timer when real channels are assigned
+                    if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'timer'):
+                        if self.scope_display.timer.isActive():
+                            self.scope_display.timer.stop()
+                            print("🛑 Stopped demo animation timer (real data active)")
+                    
+                    # Force immediate display update
+                    QTimer.singleShot(500, self.updateDisplayWithBackendData)
+                else:
+                    print("No channels assigned - no waveforms will be displayed")
+                    # ANTI-FLICKERING: Start 30 FPS demo timer only if no channels assigned
+                    if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'timer'):
+                        if not self.scope_display.timer.isActive():
+                            self.scope_display.timer.start(33)  # 30 FPS
+                            print("▶️ Started 30 FPS demo animation timer (no assignments)")
+                
+                return True
+            else:
+                print("❌ Configuration is not v3.0 format or missing channels section")
+            
+            return False
+            
+        except Exception as e:
+            print(f"❌ Error loading per-channel configuration: {e}")
+            import traceback
+            traceback.print_exc()
+            return False
+
+    def applyConfigurationToDataSource(self):
+        """Apply current configuration to data source manager"""
+        try:
+            print("🔧 Applying configuration to data source...")
+            
+            # First try to load per-channel configuration (v2.0)
+            if self.loadPerChannelConfiguration():
+                print("✅ Per-channel configuration (v2.0) applied successfully")
+                return
+            
+            # Fallback to legacy configuration format
+            config = self.config_manager.get_config()
+            if not config:
+                print("⚠️ No configuration found, using demo mode")
+                return
+            
+            print(f"📋 Configuration: {config}")
+            
+            # Check if this is the new per-channel format
+            if config.get("version") == "3.0" and "channels" in config:
+                print("🔄 Processing v3.0 per-channel configuration...")
+                
+                # Stop any existing data updates
+                self.stopBackendDataUpdates()
+                
+                # Apply configuration for each channel
+                for ch in range(4):
+                    channel_key = f"channel_{ch}"
+                    if channel_key in config["channels"]:
+                        channel_config = config["channels"][channel_key]
+                        source_type = channel_config.get("source_type", "unassigned")
+                        
+                        print(f"📡 CH{ch+1}: {source_type}")
+                        
+                        if source_type == "file":
+                            file_path = channel_config.get("file_path", "")
+                            if file_path:
+                                sampling_rate = channel_config.get("sampling_rate", 1000000)
+                                data_format = channel_config.get("data_format", "int16")
+                                
+                                print(f"📁 Loading file for CH{ch+1}: {file_path}")
+                                # Convert UI data format to backend format based on bit depth
+                                bit_depth = channel_config.get("bit_depth", "8-bit")
+                                backend_format = "int16"  # Default
+                                
+                                if "8" in bit_depth:
+                                    if data_format == "Offset Binary":
+                                        backend_format = "uint8"  # 8-bit offset binary is unsigned
+                                    elif data_format == "2's Complement":
+                                        backend_format = "int8"
+                                    elif data_format == "Unsigned":
+                                        backend_format = "uint8"
+                                    else:
+                                        backend_format = "uint8"  # Default for 8-bit
+                                elif "16" in bit_depth:
+                                    if data_format == "Offset Binary":
+                                        backend_format = "int16"
+                                    elif data_format == "2's Complement":
+                                        backend_format = "int16"
+                                    elif data_format == "Unsigned":
+                                        backend_format = "uint16"
+                                    else:
+                                        backend_format = "int16"  # Default for 16-bit
+                                else:
+                                    backend_format = "int16"  # Default fallback
+                                
+                                # Backend data_source_manager removed
+                                # success = self.data_source_manager.set_channel_source_to_file(
+                                #     ch, file_path, sampling_rate, backend_format
+                                # )
+                                success = False  # Temporary fallback
+                                
+                                if success:
+                                    print(f"✅ CH{ch+1} file loaded successfully")
+                                    self.channel_enabled[ch] = True  # Enable channel in UI
+                                else:
+                                    print(f"❌ CH{ch+1} file loading failed")
+                                    self.channel_enabled[ch] = False
+                        
+                        elif source_type == "com_port":
+                            com_port = channel_config.get("com_port", "")
+                            if com_port:
+                                print(f"🔌 Setting up COM port for CH{ch+1}: {com_port}")
+                                # Backend data_source_manager removed
+                                # success = self.data_source_manager.set_channel_source_to_comport(ch, com_port)
+                                success = False  # Temporary fallback
+                                
+                                if success:
+                                    print(f"✅ CH{ch+1} COM port connected successfully")
+                                    self.channel_enabled[ch] = True  # Enable channel in UI
+                                else:
+                                    print(f"❌ CH{ch+1} COM port connection failed")
+                                    self.channel_enabled[ch] = False
+                        
+                        else:  # unassigned
+                            print(f"⚪ CH{ch+1} has no data source assigned")
+                            # Backend data_source_manager removed
+                            # self.data_source_manager.set_channel_source_to_unassigned(ch)
+                            self.channel_enabled[ch] = False  # Disable channel in UI
+                
+                # Start backend data updates if any channels have real data sources
+                self.startBackendDataUpdates()
+                
+                # Force immediate display update
+                QTimer.singleShot(100, self.updateDisplayWithBackendData)
+                return
+            
+            # Legacy configuration format handling
+            source_mode = self.config.get('source_mode', 'demo')
+            
+            # Stop any existing data updates
+            self.stopBackendDataUpdates()
+            
+            if source_mode == 'file':
+                # File source mode
+                file_path = self.config.get('file_path', '')
+                if file_path and len(file_path) > 0:
+                    sampling_rate = int(self.config.get('sampling_rate', 1000))
+                    bit_depth = self.config.get('bit_depth', '16-bit')
+                    data_format = self.config.get('data_format', 'Signed')
+                    
+                    # Convert bit depth to format - FIXED for your config
+                    if '8' in bit_depth:
+                        format_type = 'int8'  # Your config: 8-bit Offset Binary
+                    elif '16' in bit_depth:
+                        format_type = 'int16'  # Your config: 16-bit Offset Binary
+                    elif '32' in bit_depth:
+                        format_type = 'int32'
+                    else:
+                        format_type = 'int16'  # Default
+                    
+                    print(f"📁 LOADING FILE: {file_path} with {format_type} at {sampling_rate}Hz")
+                    # For legacy config, set file to all 4 channels
+                    success = True
+                    for ch in range(4):
+                        # Backend data_source_manager removed
+                        # ch_success = self.data_source_manager.set_channel_source_to_file(
+                        #     ch, file_path, sampling_rate, format_type
+                        # )
+                        ch_success = False  # Temporary fallback
+                        if ch_success:
+                            self.channel_enabled[ch] = True
+                        else:
+                            self.channel_enabled[ch] = False
+                            success = False
+                    
+                    if success:
+                        print(f"✅ SUCCESS: File loaded - {file_path}")
+                        print(f"🔄 Starting data updates...")
+                        self.startBackendDataUpdates()
+                        # FORCE immediate display update
+                        QTimer.singleShot(100, self.updateDisplayWithBackendData)
+                    else:
+                        print(f"❌ FAILED to load file: {file_path}")
+                        # Fallback to test waveforms
+                        self.scope_display.generateChannelWaveforms()
+                        
+            elif source_mode == 'com_port':
+                # COM port source mode with file fallback
+                com_port = self.config.get('com_port', '')
+                com_port_available = com_port and com_port != 'COM PORT NOT SELECTED'
+                
+                if com_port_available:
+                    baud_rate = 115200  # Default baud rate
+                    # For legacy config, assign COM port to all 4 channels  
+                    success = True
+                    for ch in range(4):
+                        ch_success = self.backend_manager.channel_manager.assign_source_to_channel(ch, 'COMPort', com_port, baud_rate)
+                        if ch_success:
+                            self.channel_enabled[ch] = True
+                        else:
+                            self.channel_enabled[ch] = False
+                            success = False
+                    
+                    if success:
+                        print(f"✅ Connected to COM port: {com_port}")
+                        self.startBackendDataUpdates()
+                        return  # Successfully using COM port
+                    else:
+                        print(f"❌ Failed to connect to COM port: {com_port}")
+                
+                # COM port not selected or failed - try file fallback
+                file_path = self.config.get('file_path', '')
+                if file_path and len(file_path) > 0:
+                    print(f"🔄 COM port not available, falling back to file: {file_path}")
+                    sampling_rate = int(self.config.get('sampling_rate', 1000))
+                    bit_depth = self.config.get('bit_depth', '16-bit')
+                    
+                    # Fix bit depth format mapping - check for exact match first
+                    if bit_depth == '8-bit':
+                        format_type = 'int8'
+                    elif bit_depth == '16-bit':
+                        format_type = 'int16'
+                    elif bit_depth == '32-bit':
+                        format_type = 'int32'
+                    else:
+                        format_type = 'int16'  # Default
+                    
+                    print(f"LOADING FILE: {file_path} with {format_type} at {sampling_rate}Hz")
+                    # For legacy config fallback, set file to all 4 channels
+                    success = True
+                    for ch in range(4):
+                        # Backend data_source_manager removed
+                        # ch_success = self.data_source_manager.set_channel_source_to_file(
+                        #     ch, file_path, sampling_rate, format_type
+                        # )
+                        ch_success = False  # Temporary fallback
+                        if ch_success:
+                            self.channel_enabled[ch] = True
+                        else:
+                            self.channel_enabled[ch] = False
+                            success = False
+                    
+                    if success:
+                        print(f"✅ SUCCESS: File loaded as fallback - {file_path}")
+                        self.startBackendDataUpdates()
+                        # FORCE immediate display update
+                        QTimer.singleShot(100, self.updateDisplayWithBackendData)
+                        return  # Successfully using file
+                    else:
+                        print(f"❌ FAILED to load fallback file: {file_path}")
+                
+                # Both COM port and file failed - no real data available
+                print("❌ No COM port or file available - cannot load real data")
+                print("📋 Please configure a valid COM port or file path in settings")
+                    
+            else:
+                # Demo mode (no real data)
+                print("⚠️  Warning: No real data source configured - check your settings")
+                print("📋 Use 'config' command to set up COM port or file data source")
+                
+        except Exception as e:
+            print(f"Error applying configuration to data source: {e}")
+    
+    def initializeDisplays(self):
+        """Initialize all display elements"""
+        # DPI manager is now initialized in __init__ before setupResponsiveWindow()
+        # This method is kept for compatibility but DPI initialization is handled earlier
+
+        # Load fonts
+        global FONTS
+        FONTS = load_fonts()
+
+        # NOTE: updateKnobValueDisplay() will be called after UI widgets are created
+        # to avoid AttributeError when control_knob_widget doesn't exist yet
+
+        # Start with default SCP mode
+        self.control_mode = "none"
+
+    def initializeTriggerSystem(self):
+        """Initialize trigger system with proper default settings"""
+        try:
+            print("🔧 TRIGGER: Initializing trigger system...")
+
+            # Set trigger to Auto mode by default (but don't enable yet)
+            self.trigger_system.set_global_trigger_mode('Auto')
+
+            # Start with trigger DISABLED to match UI "None" defaults
+            self.trigger_system.toggle_global_trigger(False)
+
+            # Set trigger source to channel 0 (CH1) for when it gets enabled
+            self.trigger_system.set_trigger_source(0)
+
+            # Set trigger level to 50% (center)
+            self.trigger_system.set_global_trigger_level(50)
+
+            # Set trigger edge to Rising
+            self.trigger_system.set_global_trigger_edge('↑')
+
+            print("✅ TRIGGER: System initialized - Auto mode ready, trigger disabled (matches UI None defaults)")
+
+        except Exception as e:
+            print(f"❌ TRIGGER: Error initializing trigger system: {e}")
+            import traceback
+            traceback.print_exc()
+    
+    
+
     def onChannelToggleButtonChanged(self, channel_idx, checked):
         """Handle channel toggle button changes - matching existing implementation"""
         print(f"🔘 CHANNEL BUTTON: CH{channel_idx+1} toggle button changed to {'ON' if checked else 'OFF'}")
@@ -3398,12 +3718,28 @@ Duty:     50.0%
 
         # Synchronize with corner controls (the channel buttons in the display corner)
         if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'corner_controls'):
-            if 'channel_toggles' not in self.scope_display.corner_controls:
-                self.scope_display.corner_controls['channel_toggles'] = [False, False, False, False]
             self.scope_display.corner_controls['channel_toggles'][channel_idx] = checked
             print(f"🔘 CORNER CONTROL: CH{channel_idx+1} corner control synchronized to {'ON' if checked else 'OFF'}")
 
         # Update terminal display to reflect channel state
+        self.updateTerminalDisplay()
+
+    def onCornerControlChanged(self, channel_idx, enabled):
+        """Handle corner control changes and synchronize with main channel toggle buttons"""
+        print(f"🔘 CORNER CONTROL: CH{channel_idx+1} corner control changed to {'ON' if enabled else 'OFF'}")
+
+        # Synchronize with main channel toggle buttons
+        if hasattr(self, 'channel_toggle_buttons') and channel_idx < len(self.channel_toggle_buttons):
+            # Temporarily disconnect the signal to prevent loops
+            button = self.channel_toggle_buttons[channel_idx]
+            button.blockSignals(True)
+            button.setChecked(enabled)
+            button.blockSignals(False)
+            print(f"🔘 MAIN BUTTON: CH{channel_idx+1} main toggle button synchronized to {'ON' if enabled else 'OFF'}")
+
+        print(f"🔘 SYNC: CH{channel_idx+1} corner control and main button are now synchronized")
+
+        # Update terminal display to reflect channel change
         self.updateTerminalDisplay()
     
     def onChannelXPosChanged(self, channel_idx, value):
@@ -4102,17 +4438,15 @@ RUN:      {run_state}"""
 
 
 def main():
-    """Main function to run the oscilloscope application"""
-    # Enable high DPI support BEFORE QApplication is created
-    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
-    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
+    """Main function to run the integrated application"""
     app = QApplication(sys.argv)
     
-    # Create and show the main window
+    # Create the integrated main window
     window = MainWindow()
+    
+    # Show window maximized by default for better user experience
     window.showMaximized()
     
-    # Run the application
     sys.exit(app.exec_())
 
 

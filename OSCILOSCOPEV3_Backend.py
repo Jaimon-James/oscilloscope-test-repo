@@ -246,6 +246,11 @@ class OSCILOSCOPEV3_Backend(QObject):
         self.serial_ports = {}     # Channel-specific serial ports
         self.file_readers = {}     # Channel-specific file readers
         self.leftover_bytes = {}   # Channel-specific leftover bytes for 16-bit data
+        # Port-level buffering for shared COM ports (prevents per-channel desync)
+        self.port_leftover_bytes = {}  # {port_name: bytes}
+        # Stream handling options
+        self.serial_stream_interleaved = True  # If multiple channels share a port, assume interleaved samples
+        self.max_serial_chunk = 4096  # Cap read size to reduce burstiness
         
         # COM port monitoring
         self.current_ports = set()
@@ -548,6 +553,55 @@ class OSCILOSCOPEV3_Backend(QObject):
                     pass
         self.serial_ports.clear()
         self.leftover_bytes.clear()
+        self.port_leftover_bytes.clear()
+
+    def _demux_serial_data_for_port(self, port_name, raw_bytes, channels):
+        """Demultiplex interleaved serial samples for channels sharing a COM port.
+
+        Strategy:
+        - Assume simple round-robin interleaving across channels: ch0, ch1, ..., chN, repeat.
+        - Respect bit depth and endianness per channel to determine byte stride (1 or 2 bytes).
+        - If channels have mixed bit-depths, fall back to per-channel processing without interleave split.
+        - Preserve incomplete frame bytes at port level to avoid misalignment noise.
+        """
+        try:
+            if not channels:
+                return {}
+
+            # Determine sample size per channel; require uniformity for interleave split
+            sample_sizes = [1 if self.channel_configs[ch]["bit_depth"] == "8-bit" else 2 for ch in channels]
+            uniform_bytes_per_sample = len(set(sample_sizes)) == 1
+            bytes_per_sample = sample_sizes[0] if uniform_bytes_per_sample else None
+
+            if not uniform_bytes_per_sample:
+                # Mixed formats; process same raw for all channels individually
+                return {ch: self._process_serial_data(ch, raw_bytes) for ch in channels}
+
+            num_channels = len(channels)
+            frame_size = num_channels * bytes_per_sample
+
+            # Keep only whole frames; stash remainder for next read
+            usable_len = (len(raw_bytes) // frame_size) * frame_size
+            usable = raw_bytes[:usable_len]
+            remainder = raw_bytes[usable_len:]
+            if remainder:
+                self.port_leftover_bytes[port_name] = remainder
+
+            if usable_len == 0:
+                return {ch: np.array([]) for ch in channels}
+
+            # Split by channel slot
+            demux = {}
+            for idx, ch in enumerate(channels):
+                # Extract bytes for this channel: start at idx*bytes_per_sample, step by frame_size
+                ch_bytes = bytearray()
+                for offset in range(idx * bytes_per_sample, usable_len, frame_size):
+                    ch_bytes.extend(usable[offset:offset + bytes_per_sample])
+                demux[ch] = self._process_serial_data(ch, bytes(ch_bytes))
+            return demux
+        except Exception as e:
+            print(f"❌ DEMUX ERROR on {port_name}: {e}")
+            return {ch: np.array([]) for ch in channels}
     
     def _connect_channel_to_port(self, channel_idx, port_name):
         """Connect a specific channel to a COM port, sharing the port object among all channels using the same port."""
@@ -643,32 +697,39 @@ class OSCILOSCOPEV3_Backend(QObject):
                     bytes_to_read = serial_port.in_waiting
                     print(f"📡 COM {com_port}: {bytes_to_read} bytes waiting in serial buffer for channels {channels}")
                     if bytes_to_read > 0:
-                        data = serial_port.read(bytes_to_read)
-                        for ch in channels:
-                            # Use per-channel leftover_bytes
-                            if ch in self.leftover_bytes:
-                                data_ch = self.leftover_bytes[ch] + data
-                                self.leftover_bytes[ch] = b''
-                            else:
-                                data_ch = data
-                            channel_data = self._process_serial_data(ch, data_ch)
-                            if channel_data is None:
-                                channel_data = np.array([])
-                            print(f"📡 {self.channel_names[ch]}: Processed {len(channel_data)} data points from serial (shared port)")
-                            if len(channel_data) > 0:
-                                self._update_channel_data(ch, channel_data)
-                                data_updated = True
-                                print(f"[DEBUG] {self.channel_names[ch]}: Updated plot data, first 5 points: {self.plot_data[ch][:5]}")
-                            else:
-                                print(f"⚠️ {self.channel_names[ch]}: No data to update (shared port)")
+                        data = serial_port.read(min(bytes_to_read, self.max_serial_chunk))
+                        # Prepend any port-level leftover for proper alignment
+                        if com_port in self.port_leftover_bytes and self.port_leftover_bytes[com_port]:
+                            data = self.port_leftover_bytes[com_port] + data
+                            self.port_leftover_bytes[com_port] = b''
+
+                        # If multiple channels share the port and stream is interleaved, demux once
+                        if self.serial_stream_interleaved and len(channels) > 1:
+                            demux = self._demux_serial_data_for_port(com_port, data, channels)
+                            for ch in channels:
+                                channel_data = demux.get(ch, np.array([]))
+                                print(f"📡 {self.channel_names[ch]}: Demuxed {len(channel_data)} samples from {com_port}")
+                                if len(channel_data) > 0:
+                                    self._update_channel_data(ch, channel_data)
+                                    data_updated = True
+                                    print(f"[DEBUG] {self.channel_names[ch]}: Updated plot data, first 5 points: {self.plot_data[ch][:5]}")
+                                else:
+                                    print(f"⚠️ {self.channel_names[ch]}: No demuxed data")
+                        else:
+                            # Single channel on this port or not interleaved: process directly
+                            for ch in channels:
+                                channel_data = self._process_serial_data(ch, data)
+                                if channel_data is None:
+                                    channel_data = np.array([])
+                                print(f"📡 {self.channel_names[ch]}: Processed {len(channel_data)} data points from serial")
+                                if len(channel_data) > 0:
+                                    self._update_channel_data(ch, channel_data)
+                                    data_updated = True
+                                    print(f"[DEBUG] {self.channel_names[ch]}: Updated plot data, first 5 points: {self.plot_data[ch][:5]}")
+                                else:
+                                    print(f"⚠️ {self.channel_names[ch]}: No data to update")
                     else:
                         print(f"⚠️ COM {com_port}: Serial buffer empty for channels {channels}")
-                        t = np.linspace(0, 0.1, 100)
-                        channel_data = 0.5 * np.sin(2 * np.pi * 5 * t)
-                        for ch in channels:
-                            self._update_channel_data(ch, channel_data)
-                            data_updated = True
-                            print(f"[DEBUG] {self.channel_names[ch]}: Updated plot data, first 5 points: {self.plot_data[ch][:5]}")
                 else:
                     print(f"❌ COM {com_port}: Serial port not available or closed for channels {channels}")
                         

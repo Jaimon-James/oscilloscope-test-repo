@@ -1,0 +1,29 @@
+##setupwindowicon 693-716
+
+ def setupWindowIcon(self):
+        """Setup custom window icon with multiple format support and fallback"""
+        try:
+            # List of possible icon files to try (in order of preference)
+            icon_files = [
+                "Keltron-Logo.ico",
+            ]
+
+            # Try to load icon from files
+            icon_loaded = False
+            for icon_file in icon_files:
+                if os.path.exists(icon_file):
+                    try:
+                        icon = QIcon(icon_file)
+                        if not icon.isNull():
+                            self.setWindowIcon(icon)
+                            print(f"✅ Window icon loaded: {icon_file}")
+                            icon_loaded = True
+                            break
+                    
+                    except Exception as e:
+                        print(f"⚠️ Failed to load icon {icon_file}: {e}")
+        except Exception as e:
+            print(f"❌ Window icon setup error: {e}") 
+
+##setupresponsivewindow 660-691
+

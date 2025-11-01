@@ -5,9 +5,11 @@ The Control Panel contains various knobs and controls for precise oscilloscope o
 TIMEBASE CONTROLS:
 • Time Division Knob - Adjusts horizontal time scale (0.1ms to 10s per division)
 • Range Buttons (+/-) - Multiply/divide time scale by 10x
+• Position Control - Horizontal positioning of waveforms
 
 VOLTAGE CONTROLS:
 • Voltage Division Knob - Adjusts vertical voltage scale per channel
+• Position Knobs - Vertical positioning of each channel
 • Channel Enable/Disable - Toggle channel visibility
 
 TRIGGER CONTROLS:
@@ -29,12 +31,5 @@ TRIANGLE CURSORS:
 • X1/X2 Checkboxes - Enable vertical time cursors
 • Y1/Y2 Checkboxes - Enable horizontal voltage cursors
 • FFT Checkbox - Enable FFT frequency cursor
-
-FFT PANEL:
-• ON/OFF Button (Shift+F) - Enable/disable fft operation
-• Channel Selector - Choose channels for fft operation
-• FFT mode Selector - Choose fft modes
-• Scaling Selector - Choose scaling method  
-
 
 All controls provide real-time feedback and smooth operation for precise measurements.

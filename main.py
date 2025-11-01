@@ -293,30 +293,6 @@ class CustomQDialKnob(QDial):
 
 
 # Performance optimization class for throttling updates
-class UpdateThrottler:
-    """ANTI-FLICKERING: Throttles UI updates at 30 FPS for smooth performance without overload"""
-    def __init__(self, delay_ms=33):  # 30 FPS (33ms) - optimal balance
-        self.timer = QTimer()
-        self.timer.setSingleShot(True)
-        self.delay_ms = delay_ms
-        self.pending_update = False
-        self.callback = None
-        
-    def throttle_call(self, callback):
-        """Throttle callback to prevent excessive calls"""
-        self.callback = callback
-        if not self.pending_update:
-            self.pending_update = True
-            self.timer.timeout.connect(self._execute_update)
-            self.timer.start(self.delay_ms)
-    
-    def _execute_update(self):
-        """Execute the pending update"""
-        if self.callback:
-            self.callback()
-        self.pending_update = False
-        self.timer.timeout.disconnect()
-
 
 # Import modular components
 from utils import dpi_manager, FONTS, load_fonts, initialize_fonts
@@ -348,12 +324,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
     
 
         
-        # ANTI-FLICKERING: Optimized timing system for smooth plotting
-        self.MASTER_UPDATE_INTERVAL = 33  # 30 FPS - optimal for smooth plotting without overload
-        self.terminal_throttler = UpdateThrottler(200)  # Update terminal max 5 times/sec
-        self.display_throttler = UpdateThrottler(self.MASTER_UPDATE_INTERVAL)  # 30 FPS display
-        self.ui_throttler = UpdateThrottler(100)  # 10 FPS UI updates (sufficient for controls)
-
+        
         # FLICKERING FIX: Centralized update coordination
         self.update_lock = False  # Prevent overlapping updates
         self.pending_backend_data = None  # Buffer for backend data
@@ -363,10 +334,6 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         self.last_update_time = 0
         self.update_batch = {}  # Batch multiple changes
 
-        # ANTI-FLICKERING: 30 FPS Master synchronization timer for smooth plotting
-        self.master_sync_timer = QTimer()
-        self.master_sync_timer.timeout.connect(self.synchronizedUpdate)
-        self.master_sync_timer.start(self.MASTER_UPDATE_INTERVAL)  # 30 FPS master clock
         
         # Application state
         self.is_running = True  # Track run/stop state - start in running state since data acquisition starts automatically
@@ -517,6 +484,9 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         # Edit Menu
         edit_menu = menubar.addMenu('Edit')
         
+        undo_action = edit_menu.addAction('Undo')
+        undo_action.setShortcut('Ctrl+Z')
+        undo_action.triggered.connect(self.undoLastAction)
         
         edit_menu.addSeparator()
 
@@ -2300,6 +2270,8 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         default_btn = ResponsiveStyledButton("DEFAULT", "default")
         default_btn.clicked.connect(self.defaultSettings)
 
+        undo_btn = ResponsiveStyledButton("UNDO", "undo")
+        undo_btn.clicked.connect(self.undoLastAction)
 
         config_btn = ResponsiveStyledButton("CONFIG", "config")
         config_btn.clicked.connect(self.openConfig)
@@ -2309,10 +2281,11 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         buttons_layout.addWidget(measure_btn)
         buttons_layout.addWidget(auto_btn)
         buttons_layout.addWidget(default_btn)
+        buttons_layout.addWidget(undo_btn)
         buttons_layout.addWidget(config_btn)
 
-        # Add keyboard shortcuts for buttons (Q to T)
-        self.setupButtonShortcuts(clear_btn, measure_btn, auto_btn, default_btn, config_btn)
+        # Add keyboard shortcuts for buttons (Q to U)
+        self.setupButtonShortcuts(clear_btn, measure_btn, auto_btn, default_btn, undo_btn, config_btn)
         
         button_padding = dpi_manager.get_scaled_margins(8)
         buttons_widget.setStyleSheet(f"""
@@ -2435,7 +2408,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         self.dumpObjectTree()  # Prints full hierarchy to console
         print("==================\n")
 
-    def setupButtonShortcuts(self, clear_btn, measure_btn, auto_btn, default_btn, config_btn):
+    def setupButtonShortcuts(self, clear_btn, measure_btn, auto_btn, default_btn, undo_btn, config_btn):
         """Setup keyboard shortcuts for main control buttons"""
         # Q - Run/Stop (trigger button click to maintain state consistency)
         self.run_stop_shortcut = QShortcut(QKeySequence("S"), self)
@@ -2457,6 +2430,9 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         self.default_shortcut = QShortcut(QKeySequence("D"), self)
         self.default_shortcut.activated.connect(self.defaultSettings)
 
+        # Y - Undo
+        self.undo_shortcut = QShortcut(QKeySequence("U"), self)
+        self.undo_shortcut.activated.connect(self.undoLastAction)
 
         # U - Config
         self.config_shortcut = QShortcut(QKeySequence("C"), self)
@@ -2472,6 +2448,7 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         measure_btn.setToolTip("Toggle Measurements (M)")
         auto_btn.setToolTip("Auto Setup (A)")
         default_btn.setToolTip("Default Settings (D)")
+        undo_btn.setToolTip("Undo Last Action (U)")
         config_btn.setToolTip("Configuration (C)")
 
         print("🎹 SHORTCUTS: Button keyboard shortcuts initialized (including Shift+M for Math)")
@@ -4539,6 +4516,10 @@ the measure button.
             
         self.updateTerminalDisplay()
     
+    def undoLastAction(self):
+        """Undo the last action"""
+        # Implement undo functionality
+        pass
     
     def openConfig(self):
         """Open configuration dialog"""

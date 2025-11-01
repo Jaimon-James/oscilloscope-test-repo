@@ -58,7 +58,7 @@ build_exe_options = {
     "optimize": 2,  # Optimize bytecode
     "zip_include_packages": "*",  # Embed as many packages as possible into library.zip for self-containment
     "zip_exclude_packages": "",  # No exclusions from zip
-    "build_exe": "build/KVOA_v3.0"  # Custom build directory
+    "build_exe": "build/KVOA_v4.0"  # Custom build directory
 }
 
 # GUI base (no console window)
