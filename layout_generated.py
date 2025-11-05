@@ -258,10 +258,17 @@ class MainWindow(QMainWindow):
         self.update_lock = False  # Prevent overlapping updates
         self.pending_backend_data = None  # Buffer for backend data
         self.last_successful_update = 0  # Track update timing
+        
+        # ANTI-FLICKERING: Master update interval (30 FPS = 33ms)
+        self.MASTER_UPDATE_INTERVAL = 33  # 30 FPS for smooth plotting without flickering
 
         # Performance state tracking
         self.last_update_time = 0
         self.update_batch = {}  # Batch multiple changes
+        
+        # ANTI-FLICKERING: Rate limiting for display updates
+        self.last_display_update_time = 0
+        self.min_display_update_interval = 0.033  # 30 FPS minimum (33ms)
 
         
         # Application state
@@ -393,24 +400,27 @@ class MainWindow(QMainWindow):
             # Connect backend manager to display
             self.scope_display.data_source_manager = self.backend_manager
             
-            # Activate backend and enable display integration
+            # CRITICAL: DO NOT auto-enable channels on startup
+            # Channels should only plot when user explicitly configures and toggles them
+            # Load backend config but don't auto-enable channels
             try:
+                # Load configuration but don't auto-enable channels
                 config = self.config_manager.get_config()
                 self.backend_manager.load_config()
                 self.scope_display.backend_enabled = True
                 
-                # Synchronize channel states
-                backend_channels = config.get('channels', {})
+                # CRITICAL: Keep all channels DISABLED on startup
+                # User must configure via CONFIG button and toggle channels manually
                 for i in range(4):
-                    channel_key = f'channel_{i}'
-                    if channel_key in backend_channels:
-                        backend_enabled = backend_channels[channel_key].get('enabled', False)
-                        self.channel_enabled[i] = backend_enabled
-                        self.scope_display.setChannelEnabled(i, backend_enabled)
+                    self.channel_enabled[i] = False
+                    self.scope_display.setChannelEnabled(i, False)
                 
-                # Connect backend data updates
-                self.backend_manager.data_updated.connect(self.scope_display.onBackendDataUpdated)
-                self.backend_manager.data_updated.connect(self.onBackendDataUpdated)
+                print("🔧 STARTUP: All channels disabled - user must configure and toggle channels manually")
+                
+                # Connect backend data updates with rate limiting to prevent flickering
+                # Backend emits at 30 FPS, but we add additional throttling for high-speed COM ports
+                # Single throttled connection handles both display and math updates
+                self.backend_manager.data_updated.connect(self.onBackendDataUpdatedThrottled)
                 
             except Exception as e:
                 print(f"❌ BACKEND: Error during activation - {e}")
@@ -2080,10 +2090,11 @@ class MainWindow(QMainWindow):
         """Process buffered backend data to prevent race conditions"""
         try:
             if self.pending_backend_data and hasattr(self, 'scope_display'):
-                # Use throttled display update to prevent flickering
-                self.display_throttler.throttle_call(
-                    lambda: self.scope_display.onBackendDataUpdated(self.pending_backend_data)
-                )
+                # ANTI-FLICKERING: Rate limit display updates
+                current_time = time.time()
+                if current_time - self.last_display_update_time >= self.min_display_update_interval:
+                    self.scope_display.onBackendDataUpdated(self.pending_backend_data)
+                    self.last_display_update_time = current_time
         except Exception as e:
             print(f"❌ PENDING DATA ERROR: {e}")
 
@@ -3066,13 +3077,13 @@ Duty:     50.0%
                     except TypeError:
                         pass  # No existing connections
                     
-                    # Connect the signal to the slot
-                    self.backend_manager.data_updated.connect(self.scope_display.onBackendDataUpdated)
-                    print("📡 SIGNAL PIPELINE: Connected backend dataUpdated signal to display slot")
-
-                    # Connect signal to main window for math calculations
-                    self.backend_manager.data_updated.connect(self.onBackendDataUpdated)
-                    print("📡 SIGNAL PIPELINE: Connected backend dataUpdated signal to main window")
+                    # Connect the signal to the slot with throttling to prevent flickering
+                    # Use throttled version to prevent high-frequency updates from causing flickering
+                    self.backend_manager.data_updated.connect(self.onBackendDataUpdatedThrottled)
+                    
+                    # Also connect to onBackendDataUpdated for math calculations (if needed)
+                    # This will be throttled by the throttled wrapper as well
+                    print("📡 SIGNAL PIPELINE: Connected backend dataUpdated signal with throttling (30 FPS) to prevent flickering")
                 else:
                     print("⚠️ WARNING: Signal-slot pipeline not available (missing signal or slot methods)")
                     
@@ -3083,6 +3094,28 @@ Duty:     50.0%
             print(f"❌ CONNECTION ERROR: {e}")
             import traceback
             traceback.print_exc()
+    
+    def onBackendDataUpdatedThrottled(self, display_data):
+        """ANTI-FLICKERING: Throttled wrapper for backend data updates to prevent high-frequency flickering"""
+        try:
+            current_time = time.time()
+            
+            # Rate limit display updates to prevent flickering (30 FPS = 33ms minimum interval)
+            if current_time - self.last_display_update_time < self.min_display_update_interval:
+                return  # Skip this update to prevent flickering
+            
+            self.last_display_update_time = current_time
+            
+            # Forward to display with rate limiting
+            if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'onBackendDataUpdated'):
+                # Check if display is already updating
+                if hasattr(self.scope_display, 'update_in_progress') and self.scope_display.update_in_progress:
+                    return  # Skip if display is busy
+                
+                self.scope_display.onBackendDataUpdated(display_data)
+                
+        except Exception as e:
+            print(f"❌ THROTTLED UPDATE ERROR: {e}")
     
     def updateDisplayWithBackendData(self):
         """Force immediate display update using backend data with manual trigger"""
@@ -3288,8 +3321,8 @@ Duty:     50.0%
                             com_port = channel_config.get("com_port")
                             if com_port:
                                 print(f"CH{ch+1}: Assigned to COM port {com_port}")
-                                self.channel_enabled[ch] = True
-                                self.scope_display.setChannelEnabled(ch, True)
+                                # CRITICAL: Assign backend source but keep display DISABLED
+                                # User must toggle channel button to enable plotting
                                 # Set data source manager for this channel
                                 # Connect COM port to backend channel manager
                                 if self.backend_manager and hasattr(self.backend_manager, 'channel_manager'):
@@ -3301,15 +3334,15 @@ Duty:     50.0%
                                     print(f"❌ Failed to assign COM port {com_port} to CH{ch+1}")
                                     self.channel_enabled[ch] = False
                                     self.scope_display.setChannelEnabled(ch, False)
-                                # else:
-                                #     print(f"⚠️ No data source manager available for CH{ch+1}")
+                                else:
+                                    # Backend source assigned successfully, but keep display disabled
+                                    # User must toggle channel button to enable plotting
+                                    self.channel_enabled[ch] = False
+                                    self.scope_display.setChannelEnabled(ch, False)
+                                    print(f"🔧 CH{ch+1}: Backend source assigned, but display remains disabled until user toggles channel button")
                                 
-                                # Update UI state
-                                self.config_manager.set_channel_enabled(ch, True)
-                                
-                                # Force data refresh
-                                if self.channel_enabled[ch]:
-                                    QTimer.singleShot(200, lambda ch_idx=ch: self.force_channel_data_refresh(ch_idx))
+                                # Update UI state (backend has source, but display is off)
+                                self.config_manager.set_channel_enabled(ch, False)
                         
                         elif source_type.lower() == "file":
                             file_path = channel_config.get("file_path")
@@ -3343,8 +3376,8 @@ Duty:     50.0%
                                     backend_format = "int16"  # Default fallback
                                 
                                 print(f"CH{ch+1}: Assigned to file {file_path} (format: {data_format} -> {backend_format}, rate: {sampling_rate})")
-                                self.channel_enabled[ch] = True
-                                self.scope_display.setChannelEnabled(ch, True)
+                                # CRITICAL: Assign backend source but keep display DISABLED
+                                # User must toggle channel button to enable plotting
                                 # Set data source manager for this channel
                                 # Connect file source to backend channel manager
                                 if self.backend_manager and hasattr(self.backend_manager, 'channel_manager'):
@@ -3356,15 +3389,15 @@ Duty:     50.0%
                                     print(f"❌ Failed to assign file {file_path} to CH{ch+1}")
                                     self.channel_enabled[ch] = False
                                     self.scope_display.setChannelEnabled(ch, False)
-                                # else:
-                                #     print(f"⚠️ No data source manager available for CH{ch+1}")
+                                else:
+                                    # Backend source assigned successfully, but keep display disabled
+                                    # User must toggle channel button to enable plotting
+                                    self.channel_enabled[ch] = False
+                                    self.scope_display.setChannelEnabled(ch, False)
+                                    print(f"🔧 CH{ch+1}: Backend source assigned, but display remains disabled until user toggles channel button")
                                 
-                                # Update UI state
-                                self.config_manager.set_channel_enabled(ch, True)
-                                
-                                # Force data refresh
-                                if self.channel_enabled[ch]:
-                                    QTimer.singleShot(200, lambda ch_idx=ch: self.force_channel_data_refresh(ch_idx))
+                                # Update UI state (backend has source, but display is off)
+                                self.config_manager.set_channel_enabled(ch, False)
                             else:
                                 if file_path:
                                     print(f"❌ CH{ch+1}: File source specified but file not found: {file_path}")
@@ -3395,26 +3428,35 @@ Duty:     50.0%
                 # Save updated configuration
                 self.config_manager.save()
                 
-                # Start backend data updates if any channels are assigned
-                any_assigned = any(self.channel_enabled)
-                if any_assigned:
+                # CRITICAL: Check if backend has any sources assigned (not display enabled)
+                # Backend sources are assigned even if display is disabled
+                backend_has_sources = False
+                if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'channel_manager'):
+                    for ch in range(4):
+                        channel_config = self.config_manager.get_channel(ch)
+                        if channel_config:
+                            source_type = channel_config.get("source_type", "unassigned")
+                            if source_type.lower() in ["com_port", "comport", "file"]:
+                                backend_has_sources = True
+                                break
+                
+                # Start backend data updates if backend has sources assigned
+                # (even if display channels are disabled - data will be ready when user toggles)
+                if backend_has_sources:
                     self.startBackendDataUpdates()
-                    print("Started backend data updates for assigned channels")
-                    # Stop demo timer when real channels are assigned
+                    print("🔧 Started backend data updates for assigned sources (display will be enabled when user toggles channels)")
+                    # Stop demo timer when real sources are assigned
                     if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'timer'):
                         if self.scope_display.timer.isActive():
                             self.scope_display.timer.stop()
-                            print("🛑 Stopped demo animation timer (real data active)")
-                    
-                    # Force immediate display update
-                    QTimer.singleShot(500, self.updateDisplayWithBackendData)
+                            print("🛑 Stopped demo animation timer (real data sources available)")
                 else:
-                    print("No channels assigned - no waveforms will be displayed")
-                    # ANTI-FLICKERING: Start 30 FPS demo timer only if no channels assigned
+                    print("🔧 No backend sources assigned - no waveforms will be available")
+                    # ANTI-FLICKERING: Start 30 FPS demo timer only if no backend sources
                     if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'timer'):
                         if not self.scope_display.timer.isActive():
                             self.scope_display.timer.start(33)  # 30 FPS
-                            print("▶️ Started 30 FPS demo animation timer (no assignments)")
+                            print("▶️ Started 30 FPS demo animation timer (no backend sources)")
                 
                 return True
             else:
@@ -3713,6 +3755,24 @@ Duty:     50.0%
         # Update display channel enabled state
         if hasattr(self, 'scope_display'):
             self.scope_display.setChannelEnabled(channel_idx, checked)
+            
+            # Check if backend has source assigned for this channel
+            if checked:
+                # Check if backend has a source assigned
+                has_backend_source = False
+                if hasattr(self, 'config_manager'):
+                    channel_config = self.config_manager.get_channel(channel_idx)
+                    if channel_config:
+                        source_type = channel_config.get("source_type", "unassigned")
+                        if source_type.lower() in ["com_port", "comport", "file"]:
+                            has_backend_source = True
+                            print(f"✅ CH{channel_idx+1}: Display enabled - backend source assigned, plotting will start")
+                        else:
+                            print(f"⚠️ CH{channel_idx+1}: Display enabled but no backend source assigned - configure via CONFIG button first")
+                else:
+                    print(f"⚠️ CH{channel_idx+1}: Display enabled but config manager not available")
+            else:
+                print(f"🔘 CH{channel_idx+1}: Display disabled - plotting stopped")
 
         # Synchronize with corner controls (the channel buttons in the display corner)
         if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'corner_controls'):

@@ -702,6 +702,13 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         
+        # INTEGRATED FFT: Create split view container for main plot and FFT
+        # Use a vertical layout that can show main plot only, or split view when FFT is enabled
+        self.plot_container = QWidget()
+        self.plot_container_layout = QVBoxLayout(self.plot_container)
+        self.plot_container_layout.setContentsMargins(0, 0, 0, 0)
+        self.plot_container_layout.setSpacing(0)
+        
         # Create main plot widget with performance optimizations
         self.plot_widget = pg.PlotWidget()
         self.plot_widget.setBackground('#050505')  # Dark background matching original
@@ -758,8 +765,36 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         # Setup cursors
         self.setupCursors()
         
-        # Add plot widget to layout
-        layout.addWidget(self.plot_widget)
+        # Add main plot to container layout (will be the only visible plot initially)
+        self.plot_container_layout.addWidget(self.plot_widget, 1)  # Takes all space when FFT is off
+        
+        # INTEGRATED FFT: Create FFT plot widget as part of the oscilloscope display
+        # FFT will appear as a separate plot area below the main waveform when enabled
+        self.fft_plot_widget = pg.PlotWidget()
+        self.fft_plot_widget.setBackground('#050505')  # Same background as main plot
+        self.fft_plot_widget.setLabel('left', 'Magnitude', units='dB', color='#FFFFFF')
+        self.fft_plot_widget.setLabel('bottom', 'Frequency', units='Hz', color='#FFFFFF')
+        self.fft_plot_widget.showGrid(x=True, y=True, alpha=0.3)
+        self.fft_plot_widget.setMinimumHeight(200)  # Minimum height for FFT plot
+        self.fft_plot_widget.setMaximumHeight(400)  # Maximum height for FFT plot
+        
+        # Configure FFT plot item
+        fft_plot_item = self.fft_plot_widget.getPlotItem()
+        fft_view_box = fft_plot_item.getViewBox()
+        fft_view_box.enableAutoRange(axis='x', enable=True)  # Auto-range X for frequency
+        fft_view_box.enableAutoRange(axis='y', enable=True)  # Auto-range Y for magnitude
+        fft_view_box.setMenuEnabled(True)
+        fft_view_box.setMouseMode(pg.ViewBox.PanMode)
+        
+        # Create FFT curve for plotting
+        self.fft_curve = self.fft_plot_widget.plot(pen=pg.mkPen(color='#00FF00', width=2))
+        
+        # Add FFT plot to container layout (initially hidden - only shown when FFT is enabled)
+        self.plot_container_layout.addWidget(self.fft_plot_widget, 0)  # No stretch when hidden
+        self.fft_plot_widget.hide()  # Initially hidden
+        
+        # Add plot container to main layout
+        layout.addWidget(self.plot_container, 1)  # Takes all available space
         
         # Note: Control buttons replaced by triangle control panel
     
@@ -1748,9 +1783,33 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
                 self.plot_widget.update()
                 print("🔄 PLOT: Widget update forced")
             
-            # Update FFT if enabled and curves were updated
+            # LIVE FFT: Calculate FFT continuously from live data when FFT is enabled
             if curves_updated and self.fft_enabled:
+                # First, try to update from backend FFT analysis if available
                 self.updateFFTDataFromBackend(channels_data)
+                
+                # LIVE FFT: Also calculate FFT directly from live voltage data
+                # This ensures FFT updates continuously as signals are being plotted
+                for ch in range(4):
+                    if self.channel_enabled[ch] and ch in channels_data:
+                        channel_data = channels_data[ch]
+                        voltage_data = channel_data.get('voltage_data', [])
+                        time_data = channel_data.get('time_data', [])
+                        
+                        # Calculate FFT live from the voltage data being plotted
+                        if len(voltage_data) > 4 and len(time_data) > 1:
+                            try:
+                                # Pass both voltage and time data for accurate sampling rate calculation
+                                # Temporarily store time data in the method's context
+                                # We'll modify calculateAndDisplayFFT to accept time_data parameter
+                                self.calculateAndDisplayFFT(data=voltage_data, time_data=time_data, window="hann", channel_idx=ch)
+                                print(f"🔍 LIVE FFT: Updated CH{ch+1} FFT from live data ({len(voltage_data)} samples)")
+                                break  # Use first enabled channel for FFT
+                            except Exception as e:
+                                print(f"⚠️ LIVE FFT: Error calculating FFT for CH{ch+1}: {e}")
+                                import traceback
+                                traceback.print_exc()
+                                continue
                 
         except Exception as e:
             print(f"❌ BACKEND DATA ERROR: {e}")
@@ -1764,7 +1823,7 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             self.plot_widget.update()
     
     def updateFFTDataFromBackend(self, channels_data):
-        """Update FFT data from backend analysis"""
+        """Update FFT data from backend analysis - update embedded FFT plot"""
         try:
             fft_data = {}
             for ch in range(4):
@@ -1777,13 +1836,42 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
                 if fft_analysis:
                     fft_data[ch] = fft_analysis
             
-            # Update FFT panel with backend data
+            # Update integrated FFT plot if available and visible
+            if hasattr(self, 'fft_curve') and hasattr(self, 'fft_plot_widget') and self.fft_plot_widget.isVisible():
+                # Get FFT data for the first available channel
+                for ch in range(4):
+                    if ch in fft_data:
+                        fft_ch_data = fft_data[ch]
+                        if 'frequencies' in fft_ch_data and 'magnitudes' in fft_ch_data:
+                            freqs = np.array(fft_ch_data['frequencies'])
+                            fft_mag = np.array(fft_ch_data['magnitudes'])
+                            
+                            # Update integrated FFT curve
+                            self.fft_curve.setData(freqs, fft_mag)
+                            
+                            # Auto-scale FFT plot
+                            if len(freqs) > 0 and len(fft_mag) > 0:
+                                self.fft_plot_widget.setXRange(0, freqs[-1], padding=0.05)
+                                mag_min = np.min(fft_mag)
+                                mag_max = np.max(fft_mag)
+                                mag_range = mag_max - mag_min
+                                if mag_range > 0:
+                                    self.fft_plot_widget.setYRange(mag_min - 0.1 * mag_range, mag_max + 0.1 * mag_range, padding=0.05)
+                                else:
+                                    self.fft_plot_widget.setYRange(mag_min - 10, mag_max + 10, padding=0.05)
+                            
+                            print(f"✅ FFT: Updated integrated plot from backend for CH{ch+1} (freq range: 0-{freqs[-1]:.1f}Hz)")
+                            break
+            
+            # Also update FFT panel with backend data (for compatibility)
             if hasattr(self, 'fft_panel') and fft_data:
                 self.fft_panel.updateFFTData(fft_data)
                 print(f"✅ FFT: Updated with backend analysis for {len(fft_data)} channels")
                 
         except Exception as e:
             print(f"❌ FFT BACKEND ERROR: {e}")
+            import traceback
+            traceback.print_exc()
     
     @pyqtSlot(dict)
     def onBackendDataUpdated(self, display_data):
@@ -1958,9 +2046,31 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             elif 'math' in channels_data and not self.math_channel_enabled:
                 print("🧮 DISPLAY: Math channel data available but math is disabled - ignoring")
 
-            # Update FFT if enabled and curves were updated
+            # LIVE FFT: Calculate FFT continuously from live data when FFT is enabled
             if curves_updated and self.fft_enabled:
+                # First, try to update from backend FFT analysis if available
                 self.updateFFTDataFromBackend(channels_data)
+                
+                # LIVE FFT: Also calculate FFT directly from live voltage data
+                # This ensures FFT updates continuously as signals are being plotted
+                for ch in range(4):
+                    if self.channel_enabled[ch] and ch in channels_data:
+                        channel_data = channels_data[ch]
+                        voltage_data = channel_data.get('voltage_data', [])
+                        time_data = channel_data.get('time_data', [])
+                        
+                        # Calculate FFT live from the voltage data being plotted
+                        if len(voltage_data) > 4 and len(time_data) > 1:
+                            try:
+                                # Pass both voltage and time data for accurate sampling rate calculation
+                                self.calculateAndDisplayFFT(data=voltage_data, time_data=time_data, window="hann", channel_idx=ch)
+                                print(f"🔍 LIVE FFT: Updated CH{ch+1} FFT from live data ({len(voltage_data)} samples)")
+                                break  # Use first enabled channel for FFT
+                            except Exception as e:
+                                print(f"⚠️ LIVE FFT: Error calculating FFT for CH{ch+1}: {e}")
+                                import traceback
+                                traceback.print_exc()
+                                continue
 
         except Exception as e:
             print(f"❌ SIGNAL ERROR: {e}")
@@ -2321,6 +2431,8 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             self.fft_panel.updatePosition()
         if hasattr(self, 'triangle_control_panel'):
             self.triangle_control_panel.updatePosition()
+        
+        # FFT is now integrated in the layout, no repositioning needed
     
     def keyPressEvent(self, event):
         """Handle keyboard shortcuts"""
@@ -2511,34 +2623,117 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
     # NEW FFT METHODS FOR PYQTGRAPH DISPLAY
 
     def showFFTWindow(self):
-        """Show the new FFT window"""
-        if not hasattr(self, 'fft_window_widget'):
-            from display import FFTWindow
-            self.fft_window_widget = FFTWindow(self)
-        self.fft_window_widget.showWindow()
-        print("🔍 FFT: Window shown (PyQtGraph)")
+        """Show integrated FFT plot as part of the oscilloscope display (split view)"""
+        if not hasattr(self, 'fft_plot_widget'):
+            print("🔍 FFT: FFT plot widget not initialized")
+            return
+            
+        # Show FFT plot as part of the integrated display
+        if hasattr(self, 'plot_container_layout'):
+            # Show FFT plot widget
+            self.fft_plot_widget.show()
+            
+            # Adjust layout stretch factors: main plot gets 60%, FFT gets 40%
+            self.plot_container_layout.setStretchFactor(self.plot_widget, 6)  # 60% for main plot
+            self.plot_container_layout.setStretchFactor(self.fft_plot_widget, 4)  # 40% for FFT
+            
+            print("🔍 FFT: Integrated FFT plot shown as part of oscilloscope display (split view)")
+        else:
+            print("🔍 FFT: Plot container layout not available")
+            
+        # Mark FFT as enabled
+        self.fft_enabled = True
 
     def hideFFTWindow(self):
-        """Hide the FFT window"""
-        if hasattr(self, 'fft_window_widget'):
-            self.fft_window_widget.hideWindow()
-        print("🔍 FFT: Window hidden (PyQtGraph)")
+        """Hide integrated FFT plot - restore full main plot view"""
+        if hasattr(self, 'fft_plot_widget'):
+            self.fft_plot_widget.hide()
+            
+            # Adjust layout: main plot gets all space when FFT is hidden
+            if hasattr(self, 'plot_container_layout'):
+                self.plot_container_layout.setStretchFactor(self.plot_widget, 1)  # 100% for main plot
+            
+            print("🔍 FFT: Integrated FFT plot hidden - showing full main plot")
+        else:
+            print("🔍 FFT: FFT plot widget not available")
+            
+        # Mark FFT as disabled
+        self.fft_enabled = False
+    
 
-    def calculateAndDisplayFFT(self, data=None, window="hann", channel_idx=0):
-        """Calculate FFT using the new implementation and display results"""
+    def calculateAndDisplayFFT(self, data=None, time_data=None, window="hann", channel_idx=0):
+        """Calculate FFT using the new implementation and display results with actual sampling rate
+        Args:
+            data: Voltage data array (if None, will get from channel curve)
+            time_data: Time data array (used to calculate actual sampling rate)
+            window: Window function for FFT (default: "hann")
+            channel_idx: Channel index (0-3)
+        """
         try:
             from display import compute_fft, scale_fft
 
+            # Get actual sampling rate from backend or time data
+            sampling_rate = None
+            provided_time_data = time_data  # Store provided time_data
+            
+            # CRITICAL: Calculate sampling rate from provided time_data first (for live updates)
+            if provided_time_data is not None and len(provided_time_data) > 1:
+                time_array = np.array(provided_time_data)
+                dt = time_array[1] - time_array[0] if len(time_array) > 1 else None
+                if dt and dt > 0:
+                    sampling_rate = 1.0 / dt
+                    print(f"🔍 FFT: Calculated sampling rate from provided time data: {sampling_rate:.1f}Hz")
+            
+            # CRITICAL: Get actual sampling rate from backend data source (if time_data not provided)
+            if sampling_rate is None and hasattr(self, 'data_source_manager') and self.data_source_manager:
+                try:
+                    display_data = self.data_source_manager.get_display_data()
+                    if 'channels' in display_data:
+                        channels_data = display_data['channels']
+                        if channel_idx in channels_data:
+                            channel_data = channels_data[channel_idx]
+                            # Get time data to calculate actual sampling rate
+                            time_data = channel_data.get('time_data', [])
+                            voltage_data = channel_data.get('voltage_data', [])
+                            
+                            # Calculate sampling rate from time data (same method as frequency measurement)
+                            if time_data and len(time_data) > 1:
+                                time_array = np.array(time_data)
+                                dt = time_array[1] - time_array[0] if len(time_array) > 1 else None
+                                if dt and dt > 0:
+                                    sampling_rate = 1.0 / dt
+                                    print(f"🔍 FFT: Calculated sampling rate from backend time data: {sampling_rate:.1f}Hz")
+                            
+                            # Fallback: Get sampling rate from channel config
+                            if sampling_rate is None:
+                                if hasattr(self.data_source_manager, 'channel_configs'):
+                                    channel_config = self.data_source_manager.channel_configs.get(channel_idx, {})
+                                    sampling_rate = channel_config.get('sampling_rate', None)
+                                    if sampling_rate:
+                                        print(f"🔍 FFT: Using sampling rate from channel config: {sampling_rate}Hz")
+                except Exception as e:
+                    print(f"⚠️ FFT: Error getting sampling rate from backend: {e}")
+            
             # If no data provided, get data from the specified channel curve
             if data is None:
                 if (hasattr(self, 'channel_curves') and
                     len(self.channel_curves) > channel_idx and
                     self.channel_curves[channel_idx] is not None):
 
-                    # Get data from the curve
+                    # Get data from the curve (both time and voltage)
                     curve_data = self.channel_curves[channel_idx].getData()
                     if curve_data[1] is not None and len(curve_data[1]) > 4:
                         data = curve_data[1]  # Use voltage data (y-axis)
+                        
+                        # Try to get time data from curve (x-axis)
+                        if curve_data[0] is not None and len(curve_data[0]) > 1:
+                            time_data_from_curve = np.array(curve_data[0])
+                            if len(time_data_from_curve) > 1:
+                                dt = time_data_from_curve[1] - time_data_from_curve[0]
+                                if dt > 0:
+                                    sampling_rate = 1.0 / dt
+                                    print(f"🔍 FFT: Calculated sampling rate from curve time data: {sampling_rate:.1f}Hz")
+                        
                         print(f"🔍 FFT: Using data from CH{channel_idx+1} curve: {len(data)} samples")
                     else:
                         print(f"🔍 FFT: No data available in CH{channel_idx+1} curve")
@@ -2546,6 +2741,9 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
                 else:
                     print(f"🔍 FFT: CH{channel_idx+1} curve not available")
                     return
+            else:
+                # Use provided data (already handled above with provided_time_data)
+                pass
 
             # Convert data to numpy array
             if isinstance(data, list):
@@ -2555,13 +2753,23 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
                 print("🔍 FFT: Insufficient data for calculation (PyQtGraph)")
                 return
 
-            # Use sampling rate from backend or default
-            fs = 10000.0  # 10kHz default sampling rate
+            # CRITICAL: Use actual sampling rate or fallback to default
+            if sampling_rate is None or sampling_rate <= 0:
+                # Fallback: Try to get from backend manager if available
+                if hasattr(self, 'data_source_manager') and hasattr(self.data_source_manager, 'channel_configs'):
+                    channel_config = self.data_source_manager.channel_configs.get(channel_idx, {})
+                    sampling_rate = channel_config.get('sampling_rate', 10000.0)
+                    print(f"🔍 FFT: Using backend channel config sampling rate: {sampling_rate}Hz")
+                else:
+                    sampling_rate = 10000.0  # 10kHz default fallback
+                    print(f"⚠️ FFT: Using default sampling rate: {sampling_rate}Hz (actual rate not available)")
 
-            print(f"🔍 FFT: Calculating with {len(data)} samples, fs={fs}Hz, window={window} (PyQtGraph)")
+            fs = float(sampling_rate)  # Ensure it's a float
+
+            print(f"🔍 FFT: Calculating with {len(data)} samples, fs={fs:.1f}Hz, window={window} (PyQtGraph)")
             print(f"🔍 FFT: Data range: {np.min(data):.3f} to {np.max(data):.3f}")
 
-            # Compute FFT using new implementation
+            # Compute FFT using new implementation with actual sampling rate
             freqs, fft_vals = compute_fft(data, fs, window)
 
             # Scale FFT results (default to dB)
@@ -2571,12 +2779,39 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             print(f"🔍 FFT: Frequency range: 0 to {freqs[-1]:.1f}Hz")
             print(f"🔍 FFT: Magnitude range: {np.min(fft_mag):.1f} to {np.max(fft_mag):.1f} dB")
 
-            # Update FFT window if it exists
-            if hasattr(self, 'fft_window_widget'):
-                self.fft_window_widget.updateFFTData(freqs, fft_mag)
-                print(f"🔍 FFT: Updated window with frequency range 0-{freqs[-1]:.1f}Hz (PyQtGraph)")
+            # Update integrated FFT plot as part of the oscilloscope display
+            if hasattr(self, 'fft_curve') and hasattr(self, 'fft_plot_widget') and self.fft_plot_widget.isVisible():
+                # Update the integrated FFT curve
+                self.fft_curve.setData(freqs, fft_mag)
+                
+                # Auto-scale FFT plot to fit data and show peak clearly
+                if len(freqs) > 0 and len(fft_mag) > 0:
+                    # Set X range to show full frequency range
+                    self.fft_plot_widget.setXRange(0, freqs[-1], padding=0.05)
+                    
+                    # Find peak frequency for verification
+                    peak_idx = np.argmax(fft_mag)
+                    peak_freq = freqs[peak_idx] if peak_idx < len(freqs) else 0
+                    peak_mag = fft_mag[peak_idx] if peak_idx < len(fft_mag) else 0
+                    
+                    # Set Y range based on magnitude range to show peak clearly
+                    mag_min = np.min(fft_mag)
+                    mag_max = np.max(fft_mag)
+                    mag_range = mag_max - mag_min
+                    if mag_range > 0:
+                        # Add padding to show peak clearly
+                        self.fft_plot_widget.setYRange(mag_min - 0.1 * mag_range, mag_max + 0.1 * mag_range, padding=0.05)
+                    else:
+                        self.fft_plot_widget.setYRange(mag_min - 10, mag_max + 10, padding=0.05)
+                    
+                    print(f"🔍 FFT: Updated integrated plot - Peak at {peak_freq:.1f}Hz with magnitude {peak_mag:.1f}dB")
+                    print(f"🔍 FFT: Frequency range: 0-{freqs[-1]:.1f}Hz, Magnitude range: {mag_min:.1f} to {mag_max:.1f}dB")
+                else:
+                    print("🔍 FFT: No valid frequency data to display")
+                
+                print(f"🔍 FFT: Updated integrated plot with frequency range 0-{freqs[-1]:.1f}Hz using {fs:.1f}Hz sampling rate (PyQtGraph)")
             else:
-                print("🔍 FFT: No FFT window widget available")
+                print("🔍 FFT: Integrated FFT plot widget not available or not visible")
 
         except Exception as e:
             print(f"🔍 FFT: Calculation error - {e} (PyQtGraph)")

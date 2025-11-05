@@ -47,7 +47,7 @@
     },
     "backend_status": {
         "is_active": true,
-        "last_activation": 1762318031.9570036,
+        "last_activation": 1762337793.5981505,
         "activation_source": "configuration_dialog"
     }
 }
