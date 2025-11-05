@@ -10,6 +10,7 @@ Integrated with existing main.py functionality.
 
 import sys
 import os
+import time
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                             QHBoxLayout, QGridLayout, QFrame, QGraphicsView,
                             QGroupBox, QSpinBox, QDial, QComboBox, QPushButton,
@@ -27,8 +28,6 @@ from pyqtgraph_display import PyQtGraphOscilloscopeDisplay
 from about_dialog import AboutDialog
 
 
-# Import the existing main application class
-#from main import ResponsiveVirtualOscilloscope
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QGuiApplication, QKeySequence, QIcon
 class InfiniteRotationDial(QDial):
@@ -384,6 +383,40 @@ class MainWindow(QMainWindow):
         
         #self.setupUI()
         
+        # CRITICAL: Create scope_display BEFORE setup_new_ui() so it's available when graph frame is created
+        USE_PYQTGRAPH = True
+        
+        if USE_PYQTGRAPH:
+            self.scope_display = PyQtGraphOscilloscopeDisplay()
+            self.scope_display.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            
+            # Connect backend manager to display
+            self.scope_display.data_source_manager = self.backend_manager
+            
+            # Activate backend and enable display integration
+            try:
+                config = self.config_manager.get_config()
+                self.backend_manager.load_config()
+                self.scope_display.backend_enabled = True
+                
+                # Synchronize channel states
+                backend_channels = config.get('channels', {})
+                for i in range(4):
+                    channel_key = f'channel_{i}'
+                    if channel_key in backend_channels:
+                        backend_enabled = backend_channels[channel_key].get('enabled', False)
+                        self.channel_enabled[i] = backend_enabled
+                        self.scope_display.setChannelEnabled(i, backend_enabled)
+                
+                # Connect backend data updates
+                self.backend_manager.data_updated.connect(self.scope_display.onBackendDataUpdated)
+                self.backend_manager.data_updated.connect(self.onBackendDataUpdated)
+                
+            except Exception as e:
+                print(f"❌ BACKEND: Error during activation - {e}")
+        else:
+            self.scope_display = ResponsiveOscilloscopeDisplay()
+        
         # Update knob value display after UI widgets are created
         self.setup_new_ui()
         self.connect_controls_to_backend()
@@ -509,43 +542,9 @@ class MainWindow(QMainWindow):
         
         # Add the oscilloscope frame to the main layout
         self.mainVerticalLayout.addWidget(self.oscilloscopeFrame)
-
-        USE_PYQTGRAPH = True
-
-        if USE_PYQTGRAPH:
-            self.scope_display = PyQtGraphOscilloscopeDisplay()
-            self.scope_display.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-            
-            # Connect backend manager to display
-            self.scope_display.data_source_manager = self.backend_manager
-            
-            # Activate backend and enable display integration
-            try:
-                config = self.config_manager.get_config()
-                self.backend_manager.load_config()
-                self.scope_display.backend_enabled = True
-                
-                # Synchronize channel states
-                backend_channels = config.get('channels', {})
-                for i in range(4):
-                    channel_key = f'channel_{i}'
-                    if channel_key in backend_channels:
-                        backend_enabled = backend_channels[channel_key].get('enabled', False)
-                        self.channel_enabled[i] = backend_enabled
-                        self.scope_display.setChannelEnabled(i, backend_enabled)
-                
-                # Connect backend data updates
-                self.backend_manager.data_updated.connect(self.scope_display.onBackendDataUpdated)
-                self.backend_manager.data_updated.connect(self.onBackendDataUpdated)
-                
-            except Exception as e:
-                print(f"❌ BACKEND: Error during activation - {e}")
-        else:
-            self.scope_display = ResponsiveOscilloscopeDisplay()
-
-
         
-        
+        # Note: scope_display is now created BEFORE setup_new_ui() in __init__
+        # so it's available when create_graph_frame() is called
         # Note: Menu bar and status bar are already created by parent class
         
     def create_left_section(self):
@@ -1503,7 +1502,6 @@ class MainWindow(QMainWindow):
         
         # X and Y position dials - matching existing X/Y position dial behavior
         # X position dial (infinite rotation for continuous movement)
-        from main import InfiniteRotationDial
         channel_idx = int(title.replace("CH", "")) - 1  # Extract channel index (0-3)
         x_dial = InfiniteRotationDial(size=60, channel_idx=channel_idx, axis='x')
         x_dial.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)

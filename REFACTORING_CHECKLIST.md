@@ -19,7 +19,7 @@ Copy these sections from `ResponsiveVirtualOscilloscope.__init__` (main.py lines
 
 - [ ] Font initialization (lines 319-321)
 - [ ] Update lock variables (lines 328-335)
-- [ ] Application state (line 339)
+- [ ] Application state (line 339)      
 - [ ] DPI manager initialization (lines 342-344)
 - [ ] Display initialization call (line 347)
 - [ ] Responsive window setup call (line 350)

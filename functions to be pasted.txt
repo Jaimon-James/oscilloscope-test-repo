@@ -27,3 +27,743 @@
 
 ##setupresponsivewindow 660-691
 
+def setupResponsiveWindow(self):
+        """Setup responsive window sizing based on screen resolution and DPI"""
+        # Get optimal window dimensions
+        optimal_width, optimal_height = dpi_manager.get_optimal_window_size()
+        min_width, min_height = dpi_manager.get_minimum_window_size()
+
+        # FIXED: Ensure splitter minimums (graph 600 + controls 350 + margins 50 = 1000 min)
+        min_width = max(min_width, 1000)  # Graph 600 + Controls 350 + Handle/Margins 50
+        min_height = max(min_height, 600)
+
+        # Set minimum size to ensure all controls are always visible
+        self.setMinimumSize(min_width, min_height)
+
+        # NEW: Set initial size to ensure full visibility
+        initial_width = max(optimal_width, 1200)  # Ensure enough space for both panels
+        initial_height = max(optimal_height, 800)
+        self.resize(initial_width, initial_height)
+
+        # Center window on screen
+        screen = QGuiApplication.primaryScreen()
+        if screen:
+            screen_geometry = screen.availableGeometry()
+            x = (screen_geometry.width() - initial_width) // 2
+            y = (screen_geometry.height() - initial_height) // 2
+            self.move(max(0, x), max(0, y))
+
+        print(f"DEBUG: Responsive Window Setup:")
+        print(f"  Minimum size: {min_width}x{min_height}")
+        print(f"  Initial size: {initial_width}x{initial_height}")
+        print(f"  Screen breakpoint: {dpi_manager.get_current_breakpoint()}")
+        print(f"  Compact layout: {dpi_manager.should_use_compact_layout()}")
+        print(f"  Vertical layout: {dpi_manager.should_use_vertical_layout()}")
+
+##initialize trigger system 3855-3880
+#after appyconfiguration to data source funciton
+ def initializeTriggerSystem(self):
+        """Initialize trigger system with proper default settings"""
+        try:
+            print("🔧 TRIGGER: Initializing trigger system...")
+
+            # Set trigger to Auto mode by default (but don't enable yet)
+            self.trigger_system.set_global_trigger_mode('Auto')
+
+            # Start with trigger DISABLED to match UI "None" defaults
+            self.trigger_system.toggle_global_trigger(False)
+
+            # Set trigger source to channel 0 (CH1) for when it gets enabled
+            self.trigger_system.set_trigger_source(0)
+
+            # Set trigger level to 50% (center)
+            self.trigger_system.set_global_trigger_level(50)
+
+            # Set trigger edge to Rising
+            self.trigger_system.set_global_trigger_edge('↑')
+
+            print("✅ TRIGGER: System initialized - Auto mode ready, trigger disabled (matches UI None defaults)")
+
+        except Exception as e:
+            print(f"❌ TRIGGER: Error initializing trigger system: {e}")
+            import traceback
+            traceback.print_exc()
+
+
+##initial displays 3882-3896
+#after appyconfiguration to data source funciton
+
+    def initializeDisplays(self):
+        """Initialize all display elements"""
+        # DPI manager is now initialized in __init__ before setupResponsiveWindow()
+        # This method is kept for compatibility but DPI initialization is handled earlier
+
+        # Load fonts
+        global FONTS
+        FONTS = load_fonts()
+
+        # NOTE: updateKnobValueDisplay() will be called after UI widgets are created
+        # to avoid AttributeError when control_knob_widget doesn't exist yet
+
+        # Start with default SCP mode
+        self.control_mode = "none"
+
+##getconfigfile  modification time 
+#after updatewith backend data
+
+ def getConfigFileModificationTime(self):
+        """Get the modification time of the configuration file"""
+        try:
+            if os.path.exists(self.config_file_path):
+                return os.path.getmtime(self.config_file_path)
+            return 0
+        except Exception as e:
+            print(f"Error getting config file modification time: {e}")
+            return 0
+    
+
+##resize event and the updateresponsivelayout 
+
+def resizeEvent(self, event):
+        """Handle window resize events to maintain responsive layout"""
+        super().resizeEvent(event)
+
+        # Update layout responsiveness based on new window size
+        new_size = event.size()
+
+        # FIXED: Rebalance splitter on resize - ensure controls don't squeeze below min
+        if hasattr(self, 'main_splitter'):
+            current_sizes = self.main_splitter.sizes()
+            total_width = new_size.width()
+            # Ensure controls get at least 350px, graph fills rest
+            min_controls = 350
+            if current_sizes[1] < min_controls:
+                new_sizes = [max(0, total_width - min_controls - 8), min_controls]  # 8px for handle
+                self.main_splitter.setSizes(new_sizes)
+                print(f"DEBUG: Auto-resized splitter to {new_sizes}")
+
+        # Check if we need to switch layout modes
+        current_compact = dpi_manager.should_use_compact_layout()
+        current_vertical = dpi_manager.should_use_vertical_layout()
+
+        # Update available space for calculations
+        dpi_manager.available_width = new_size.width()
+        dpi_manager.available_height = new_size.height()
+
+        # Log resize information
+        print(f"DEBUG: Window resized to {new_size.width()}x{new_size.height()}")
+        print(f"  Compact layout needed: {current_compact}")
+        print(f"  Vertical layout needed: {current_vertical}")
+
+        # Trigger layout update if needed
+        self.updateResponsiveLayout()
+
+    def updateResponsiveLayout(self):
+        """Update layout based on current window size and DPI settings"""
+        try:
+            # Update spacing and margins for all layouts
+            responsive_spacing = dpi_manager.get_responsive_spacing()
+            responsive_margins = dpi_manager.get_responsive_margins()
+
+            # Update main container spacing
+            if hasattr(self, 'centralWidget') and self.centralWidget():
+                main_layout = self.centralWidget().layout()
+                if main_layout:
+                    main_layout.setSpacing(responsive_spacing)
+                    main_layout.setContentsMargins(responsive_margins, responsive_margins,
+                                                 responsive_margins, responsive_margins)
+
+            # Force layout update
+            if hasattr(self, 'centralWidget') and self.centralWidget():
+                self.centralWidget().updateGeometry()
+                self.centralWidget().update()
+
+        except Exception as e:
+            print(f"DEBUG: Error updating responsive layout: {e}")
+
+##configuration to full backend data updates
+
+ def openConfigurationDialog(self):
+        """Open the configuration dialog"""
+        print("🔧 CONFIGURATION: openConfigurationDialog method called")
+        try:
+            print("🔧 CONFIGURATION: Creating ConfigurationDialog instance...")
+            from configuration_dialog import ConfigurationDialog
+            
+            dialog = ConfigurationDialog(parent=self)
+            print("🔧 CONFIGURATION: Dialog created, connecting signals...")
+            
+            # Connect dialog signals to backend activation
+            dialog.backendActivationRequested.connect(self.onBackendActivationRequested)
+            dialog.configurationChanged.connect(self.onConfigurationChanged)
+            
+            result = dialog.exec_()
+            print(f"🔧 Dialog result: {result} (Accepted={dialog.Accepted})")
+            
+            if result == dialog.Accepted:
+                print("✅ Configuration dialog completed - backend activation may have been triggered")
+            else:
+                print("❌ Configuration dialog was cancelled")
+                
+        except Exception as e:
+            import traceback
+            print(f"❌ Error in configuration dialog: {e}")
+            traceback.print_exc()
+    
+    def onConfigurationChanged(self):
+        """Handle configuration changes from the dialog (immediate reload)"""
+        print("🔄 Configuration changed signal received - reloading immediately...")
+        print("🔧 BACKEND UPDATE: Configuration change detected, applying to backend...")
+        try:
+            # Reload configuration from config manager
+            self.config_manager.reload()
+            
+            # CRITICAL FIX: Reactivate backend with new configuration
+            config = self.config_manager.get_config()
+            # OSCILOSCOPEV3 Backend auto-activates on initialization
+            self.backend_manager.reload_config()  # Reload configuration
+            success, message = True, "OSCILOSCOPEV3 Backend active"
+            if success:
+                print(f"✅ Backend reactivated with new configuration: {message}")
+                
+                # Connect backend to display
+                self.connectBackendToDisplay()
+                
+                # Update terminal display
+                self.updateTerminalDisplay()
+                
+                # Force immediate display update
+                QTimer.singleShot(100, self.updateDisplayWithBackendData)
+                print("🔧 BACKEND UPDATE: Backend reactivated and display refreshed")
+            else:
+                print(f"❌ Failed to reactivate backend: {message}")
+        except Exception as e:
+            import traceback
+            print(f"❌ Error auto-reloading configuration: {e}")
+            traceback.print_exc()
+    
+    def onBackendActivationRequested(self, config_data):
+        """Handle backend activation request from configuration dialog"""
+        print("🚀 BACKEND ACTIVATION: Request received from configuration dialog")
+        try:
+            # Activate backend with the provided configuration
+            # OSCILOSCOPEV3 Backend auto-activates on initialization
+            self.backend_manager.reload_config()  # Reload configuration
+            success, message = True, "OSCILOSCOPEV3 Backend active"
+            
+            if success:
+                print(f"✅ BACKEND ACTIVATION: {message}")
+                
+                # Update display to show backend data
+                self.connectBackendToDisplay()
+                
+                # Force immediate update
+                QTimer.singleShot(100, self.updateDisplayWithBackendData)
+                print("🔧 DISPLAY: Connected to backend data source")
+                
+            else:
+                print(f"❌ BACKEND ACTIVATION FAILED: {message}")
+                
+        except Exception as e:
+            print(f"❌ BACKEND ACTIVATION ERROR: {e}")
+            import traceback
+            traceback.print_exc()
+    
+    def connectBackendToDisplay(self):
+        """Connect backend data source to PyQtGraph display with signal-slot pipeline"""
+        try:
+            print("🔗 CONNECTING: Backend data to PyQtGraph display")
+            
+            if hasattr(self.scope_display, 'data_source_manager'):
+                # Replace the demo data source with backend data source
+                self.scope_display.data_source_manager = self.backend_manager
+                self.scope_display.backend_enabled = True
+                print("✅ CONNECTED: Backend data source linked to display")
+                
+                # CRITICAL: Connect signal-slot pipeline for real-time updates
+                if hasattr(self.backend_manager, 'data_updated') and hasattr(self.scope_display, 'onBackendDataUpdated'):
+                    # Disconnect any existing connections first
+                    try:
+                        self.backend_manager.data_updated.disconnect()
+                    except TypeError:
+                        pass  # No existing connections
+                    
+                    # Connect the signal to the slot
+                    self.backend_manager.data_updated.connect(self.scope_display.onBackendDataUpdated)
+                    print("📡 SIGNAL PIPELINE: Connected backend dataUpdated signal to display slot")
+
+                    # Connect signal to main window for math calculations
+                    self.backend_manager.data_updated.connect(self.onBackendDataUpdated)
+                    print("📡 SIGNAL PIPELINE: Connected backend dataUpdated signal to main window")
+                else:
+                    print("⚠️ WARNING: Signal-slot pipeline not available (missing signal or slot methods)")
+                    
+            else:
+                print("⚠️ WARNING: Display does not have data_source_manager attribute")
+                
+        except Exception as e:
+            print(f"❌ CONNECTION ERROR: {e}")
+            import traceback
+            traceback.print_exc()
+    
+    def updateDisplayWithBackendData(self):
+        """Force immediate display update using backend data with manual trigger"""
+        try:
+            print("🔄 UPDATING: Display with backend data via manual trigger")
+            
+            # Use the new manual trigger method for immediate update
+            if hasattr(self.backend_manager, 'trigger_immediate_update'):
+                self.backend_manager.trigger_immediate_update()
+                print("✅ MANUAL TRIGGER: Backend forced immediate data update and signal emission")
+            else:
+                # Fallback to old method
+                print("🔄 FALLBACK: Using legacy update method")
+                display_data = self.backend_manager.get_display_data()
+                
+                if 'error' not in display_data:
+                    print(f"✅ BACKEND DATA: Retrieved data for {len(display_data.get('channels', {}))} channels")
+                    
+                    # Update display with backend data
+                    if hasattr(self.scope_display, 'updateWaveformData'):
+                        self.scope_display.updateWaveformData()
+                        print("✅ DISPLAY: Waveform data updated")
+                else:
+                    print(f"⚠️ BACKEND DATA ERROR: {display_data['error']}")
+                
+        except Exception as e:
+            print(f"❌ DISPLAY UPDATE ERROR: {e}")
+            import traceback
+            traceback.print_exc()
+    
+    def getConfigFileModificationTime(self):
+        """Get the modification time of the configuration file"""
+        try:
+            if os.path.exists(self.config_file_path):
+                return os.path.getmtime(self.config_file_path)
+            return 0
+        except Exception as e:
+            print(f"Error getting config file modification time: {e}")
+            return 0
+    
+    def checkConfigurationFileChanges(self):
+        """Check if configuration file has been modified and reload if needed"""
+        try:
+            current_modified = self.getConfigFileModificationTime()
+            
+            # If file has been modified since last check
+            if current_modified > self.last_config_modified and current_modified > 0:
+                print("� Configuration file has been modified - reloading...")
+                self.reloadConfiguration()
+                self.last_config_modified = current_modified
+                
+        except Exception as e:
+            print(f"Error checking configuration file changes: {e}")
+    
+    def reloadConfiguration(self):
+        """Reload configuration from file and apply changes"""
+        try:
+            print("🔄 Reloading configuration from file...")
+            
+            # Reload configuration using the config manager
+            self.config_manager.reload()
+            config = self.config_manager.get_config()
+            
+            if not config:
+                print("❌ Failed to reload configuration")
+                return False
+            
+            print(f"✅ Configuration reloaded")
+            
+            # Apply the reloaded configuration to data source manager
+            self.applyConfigurationToDataSource()
+            
+            # Connect backend to display
+            self.connectBackendToDisplay()
+            
+            # Update display with new data sources
+            self.updateDisplayWithBackendData()
+            
+            # Update terminal display to reflect changes
+            self.updateTerminalDisplay()
+            
+            print("✅ Configuration reload completed successfully")
+            return True
+            
+        except Exception as e:
+            print(f"❌ Error reloading configuration: {e}")
+            import traceback
+            traceback.print_exc()
+            return False
+    
+    def forceConfigurationReload(self):
+        """Force an immediate configuration reload (for manual triggers)"""
+        print("🔄 Force reloading configuration...")
+        success = self.reloadConfiguration()
+        if success:
+            print("✅ Force reload successful")
+        else:
+            print("❌ Force reload failed")
+        return success
+    
+    def startBackendDataUpdates(self):
+        """Start timer for backend data updates"""
+        if not hasattr(self, 'data_update_timer'):
+            self.data_update_timer = QTimer()
+            print("Created data_update_timer")
+        if not self.data_update_timer.isActive():
+            # ANTI-FLICKERING: 30 FPS synchronized with master timer
+            self.data_update_timer.start(self.MASTER_UPDATE_INTERVAL)  # 30 FPS to match master
+            print(f"Started synchronized backend data updates at 30 FPS ({self.MASTER_UPDATE_INTERVAL}ms)")
+    
+    def stopBackendDataUpdates(self):
+        """Stop timer for backend data updates"""
+        if hasattr(self, 'data_update_timer') and self.data_update_timer.isActive():
+            self.data_update_timer.stop()
+            print("Stopped backend data updates")
+    
+    def loadPerChannelConfiguration(self):
+        """Load and apply per-channel configuration (v3.0 format)"""
+        try:
+            print("🔄 Loading per-channel configuration from config manager...")
+            
+            # Use config manager for authoritative config data
+            config = self.config_manager.get_config()
+            
+            # Check if this is v3.0 per-channel configuration
+            if config.get("version") == "3.0" and "channels" in config:
+                print("Loading per-channel configuration (v3.0)")
+                
+                # Initialize channel_enabled if it doesn't exist
+                if not hasattr(self, 'channel_enabled'):
+                    self.channel_enabled = [False, False, False, False]
+                
+                # CRITICAL FIX: Check if backend is already configured and channels synchronized
+                backend_already_configured = (hasattr(self, 'backend_manager') and 
+                                            self.backend_manager and 
+                                            hasattr(self.backend_manager, 'file_readers') and 
+                                            len(self.backend_manager.file_readers) > 0)
+                
+                # Additional checks for backend activity
+                backend_has_data_sources = (backend_already_configured and 
+                                          any(reader.is_open for reader in self.backend_manager.file_readers.values()))
+                
+                print(f"🔧 BACKEND CHECK: backend_manager exists: {hasattr(self, 'backend_manager')}")
+                print(f"🔧 BACKEND CHECK: has file_readers: {hasattr(self.backend_manager, 'file_readers') if hasattr(self, 'backend_manager') else False}")
+                print(f"🔧 BACKEND CHECK: file_readers count: {len(self.backend_manager.file_readers) if hasattr(self, 'backend_manager') and hasattr(self.backend_manager, 'file_readers') else 0}")
+                print(f"🔧 BACKEND CHECK: backend_already_configured: {backend_already_configured}")
+                print(f"🔧 BACKEND CHECK: backend_has_data_sources: {backend_has_data_sources}")
+                
+                # Use the more comprehensive check
+                backend_already_configured = backend_has_data_sources
+                
+                if backend_already_configured:
+                    print("🔧 Backend already configured, preserving existing channel states")
+                    # Don't reset channels - backend sync already set them correctly
+                else:
+                    print("🔧 Backend not configured, checking current channel states...")
+                    # CRITICAL FIX: Check if any channels are currently enabled before resetting
+                    currently_enabled_channels = [i for i in range(4) if self.channel_enabled[i]]
+                    print(f"🔧 Currently enabled channels: {currently_enabled_channels}")
+                    
+                    if currently_enabled_channels:
+                        print("🔧 Channels are currently enabled, checking if they have active data...")
+                        # Check if channels have active data flow
+                        active_channels = []
+                        for ch in currently_enabled_channels:
+                            if (hasattr(self, 'scope_display') and 
+                                hasattr(self.scope_display, 'channel_enabled') and 
+                                self.scope_display.channel_enabled[ch]):
+                                active_channels.append(ch)
+                        
+                        print(f"🔧 Active channels with data: {active_channels}")
+                        
+                        if active_channels:
+                            print("🔧 PRESERVING active channels - skipping reset")
+                            # Skip the reset if we have active channels
+                        else:
+                            print("🔧 No active data found, proceeding with reset")
+                            # Disable all channels initially
+                            for ch in range(4):
+                                self.channel_enabled[ch] = False
+                                self.scope_display.setChannelEnabled(ch, False)
+                    else:
+                        print("🔧 No channels currently enabled, proceeding with reset")
+                        # Disable all channels initially
+                        for ch in range(4):
+                            self.channel_enabled[ch] = False
+                            self.scope_display.setChannelEnabled(ch, False)
+                
+                # Process each channel configuration
+                for ch in range(4):
+                    # CRITICAL FIX: Skip processing if backend is already configured
+                    if backend_already_configured:
+                        print(f"🔧 CH{ch+1}: Backend already configured, skipping redundant processing")
+                        continue
+                        
+                    channel_config = self.config_manager.get_channel(ch)
+                    if channel_config:
+                        source_type = channel_config.get("source_type", "unassigned")
+                        
+                        print(f"🔧 Processing CH{ch+1}: source_type={source_type}")
+                        
+                        if source_type.lower() == "com_port" or source_type.lower() == "comport":
+                            com_port = channel_config.get("com_port")
+                            if com_port:
+                                print(f"CH{ch+1}: Assigned to COM port {com_port}")
+                                self.channel_enabled[ch] = True
+                                self.scope_display.setChannelEnabled(ch, True)
+                                # Set data source manager for this channel
+                                # Connect COM port to backend channel manager
+                                if self.backend_manager and hasattr(self.backend_manager, 'channel_manager'):
+                                    success = self.backend_manager.channel_manager.assign_source_to_channel(ch, 'COMPort', com_port)
+                                else:
+                                    success = False
+                                print(f"🔧 COM assignment result for CH{ch+1}: {success}")
+                                if not success:
+                                    print(f"❌ Failed to assign COM port {com_port} to CH{ch+1}")
+                                    self.channel_enabled[ch] = False
+                                    self.scope_display.setChannelEnabled(ch, False)
+                                # else:
+                                #     print(f"⚠️ No data source manager available for CH{ch+1}")
+                                
+                                # Update UI state
+                                self.config_manager.set_channel_enabled(ch, True)
+                                
+                                # Force data refresh
+                                if self.channel_enabled[ch]:
+                                    QTimer.singleShot(200, lambda ch_idx=ch: self.force_channel_data_refresh(ch_idx))
+                        
+                        elif source_type.lower() == "file":
+                            file_path = channel_config.get("file_path")
+                            if file_path and os.path.exists(file_path):
+                                sampling_rate = int(channel_config.get("sampling_rate", 1000000))
+                                data_format = channel_config.get("data_format", "int16")
+                                bit_depth = channel_config.get("bit_depth", "8-bit")
+                                
+                                # Convert UI data format to backend format based on bit depth
+                                backend_format = "int16"  # Default
+                                
+                                if "8" in bit_depth:
+                                    if data_format == "Offset Binary":
+                                        backend_format = "uint8"  # 8-bit offset binary is unsigned
+                                    elif data_format == "2's Complement":
+                                        backend_format = "int8"
+                                    elif data_format == "Unsigned":
+                                        backend_format = "uint8"
+                                    else:
+                                        backend_format = "uint8"  # Default for 8-bit
+                                elif "16" in bit_depth:
+                                    if data_format == "Offset Binary":
+                                        backend_format = "int16"
+                                    elif data_format == "2's Complement":
+                                        backend_format = "int16"
+                                    elif data_format == "Unsigned":
+                                        backend_format = "uint16"
+                                    else:
+                                        backend_format = "int16"  # Default for 16-bit
+                                else:
+                                    backend_format = "int16"  # Default fallback
+                                
+                                print(f"CH{ch+1}: Assigned to file {file_path} (format: {data_format} -> {backend_format}, rate: {sampling_rate})")
+                                self.channel_enabled[ch] = True
+                                self.scope_display.setChannelEnabled(ch, True)
+                                # Set data source manager for this channel
+                                # Connect file source to backend channel manager
+                                if self.backend_manager and hasattr(self.backend_manager, 'channel_manager'):
+                                    success = self.backend_manager.channel_manager.assign_source_to_channel(ch, 'File', file_path, sampling_rate, backend_format)
+                                else:
+                                    success = False
+                                print(f"🔧 File assignment result for CH{ch+1}: {success}")
+                                if not success:
+                                    print(f"❌ Failed to assign file {file_path} to CH{ch+1}")
+                                    self.channel_enabled[ch] = False
+                                    self.scope_display.setChannelEnabled(ch, False)
+                                # else:
+                                #     print(f"⚠️ No data source manager available for CH{ch+1}")
+                                
+                                # Update UI state
+                                self.config_manager.set_channel_enabled(ch, True)
+                                
+                                # Force data refresh
+                                if self.channel_enabled[ch]:
+                                    QTimer.singleShot(200, lambda ch_idx=ch: self.force_channel_data_refresh(ch_idx))
+                            else:
+                                if file_path:
+                                    print(f"❌ CH{ch+1}: File source specified but file not found: {file_path}")
+                                else:
+                                    print(f"❌ CH{ch+1}: File source specified but no file path found")
+                        
+                        else:  # unassigned
+                            print(f"CH{ch+1}: Unassigned")
+                            self.channel_enabled[ch] = False
+                            self.scope_display.setChannelEnabled(ch, False)
+                            # Set data source manager to unassigned for this channel
+                            # Unassign channel from backend
+                            if self.backend_manager and hasattr(self.backend_manager, 'channel_manager'):
+                                self.backend_manager.channel_manager.assign_source_to_channel(ch, 'Unassigned')
+                            print(f"🔧 Channel {ch+1} set to unassigned (backend removed)")
+                            # print(f"🔧 CH{ch+1} set to unassigned in data source manager")
+                    else:
+                        print(f"CH{ch+1}: No configuration found, defaulting to unassigned")
+                        self.channel_enabled[ch] = False
+                        self.scope_display.setChannelEnabled(ch, False)
+                        # Set data source manager to unassigned for this channel
+                        # Backend data_source_manager removed
+                        # if self.data_source_manager:
+                        #     self.data_source_manager.set_channel_source_to_unassigned(ch)
+                        print(f"🔧 Channel {ch+1} set to unassigned (backend removed)")
+                        # print(f"🔧 CH{ch+1} defaulted to unassigned in data source manager")
+                
+                # Save updated configuration
+                self.config_manager.save()
+                
+                # Start backend data updates if any channels are assigned
+                any_assigned = any(self.channel_enabled)
+                if any_assigned:
+                    self.startBackendDataUpdates()
+                    print("Started backend data updates for assigned channels")
+                    # Stop demo timer when real channels are assigned
+                    if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'timer'):
+                        if self.scope_display.timer.isActive():
+                            self.scope_display.timer.stop()
+                            print("🛑 Stopped demo animation timer (real data active)")
+                    
+                    # Force immediate display update
+                    QTimer.singleShot(500, self.updateDisplayWithBackendData)
+                else:
+                    print("No channels assigned - no waveforms will be displayed")
+                    # ANTI-FLICKERING: Start 30 FPS demo timer only if no channels assigned
+                    if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'timer'):
+                        if not self.scope_display.timer.isActive():
+                            self.scope_display.timer.start(33)  # 30 FPS
+                            print("▶️ Started 30 FPS demo animation timer (no assignments)")
+                
+                return True
+            else:
+                print("❌ Configuration is not v3.0 format or missing channels section")
+            
+            return False
+            
+        except Exception as e:
+            print(f"❌ Error loading per-channel configuration: {e}")
+            import traceback
+            traceback.print_exc()
+            return False
+
+
+##active sampling rate
+
+def getActiveSamplingRate(self):
+        """Get the sampling rate of the currently active channel for accurate frequency calculation"""
+        try:
+            # Check if backend manager exists and has configuration
+            if not hasattr(self, 'backend_manager') or not self.backend_manager:
+                print("⚠️ SAMPLING RATE: No backend manager available, using default 8kHz")
+                return 8000  # Default fallback
+
+            # Get the first enabled channel's sampling rate
+            for channel_idx in range(4):  # CH1-CH4
+                if hasattr(self.backend_manager, 'channel_configs') and channel_idx < len(self.backend_manager.channel_configs):
+                    channel_config = self.backend_manager.channel_configs[channel_idx]
+
+                    # Check if channel is enabled and has sampling rate
+                    if (channel_config.get('enabled', False) and
+                        'sampling_rate' in channel_config):
+                        sampling_rate = channel_config['sampling_rate']
+                        print(f"📊 SAMPLING RATE: Using CH{channel_idx+1} rate: {sampling_rate}Hz")
+                        return sampling_rate
+
+            # If no enabled channels found, try to get from backend data
+            if hasattr(self.backend_manager, 'get_display_data'):
+                display_data = self.backend_manager.get_display_data()
+                for channel_idx in range(4):
+                    if channel_idx in display_data:
+                        channel_data = display_data[channel_idx]
+                        if (channel_data.get('enabled', False) and
+                            'frequency' in channel_data):
+                            # Use the channel's configured sampling rate if available
+                            sampling_rate = channel_data.get('sampling_rate', 8000)
+                            print(f"📊 SAMPLING RATE: From display data CH{channel_idx+1}: {sampling_rate}Hz")
+                            return sampling_rate
+
+            # Final fallback: check configuration file
+            if hasattr(self, 'config') and self.config:
+                for channel_key in ['CH1', 'CH2', 'CH3', 'CH4']:
+                    if (channel_key in self.config and
+                        self.config[channel_key].get('enabled', False)):
+                        sampling_rate = self.config[channel_key].get('sampling_rate', 8000)
+                        print(f"📊 SAMPLING RATE: From config {channel_key}: {sampling_rate}Hz")
+                        return sampling_rate
+
+            print("⚠️ SAMPLING RATE: No active channels found, using default 8kHz")
+            return 8000  # Default fallback
+
+        except Exception as e:
+            print(f"❌ SAMPLING RATE: Error getting sampling rate: {e}")
+            return 8000  # Safe fallback
+    
+
+##corner control
+
+ def onCornerControlChanged(self, channel_idx, enabled):
+        """Handle corner control changes and synchronize with main channel toggle buttons"""
+        print(f"🔘 CORNER CONTROL: CH{channel_idx+1} corner control changed to {'ON' if enabled else 'OFF'}")
+
+        # Synchronize with main channel toggle buttons
+        if hasattr(self, 'channel_toggle_buttons') and channel_idx < len(self.channel_toggle_buttons):
+            # Temporarily disconnect the signal to prevent loops
+            button = self.channel_toggle_buttons[channel_idx]
+            button.blockSignals(True)
+            button.setChecked(enabled)
+            button.blockSignals(False)
+            print(f"🔘 MAIN BUTTON: CH{channel_idx+1} main toggle button synchronized to {'ON' if enabled else 'OFF'}")
+
+        print(f"🔘 SYNC: CH{channel_idx+1} corner control and main button are now synchronized")
+
+        # Update terminal display to reflect channel change
+        self.updateTerminalDisplay()
+        
+
+##synchronized update and process pending backend data
+
+ def synchronizedUpdate(self):
+        """ANTI-FLICKERING: 30 FPS Master synchronized update for smooth plotting"""
+        try:
+            # Prevent overlapping updates
+            if self.update_lock:
+                return
+
+            self.update_lock = True
+            current_time = time.time()
+
+            # Process pending backend data efficiently
+            if self.pending_backend_data is not None:
+                self.processPendingBackendData()
+                self.pending_backend_data = None
+
+            # ANTI-FLICKERING: 30 FPS update timing (33ms intervals) - optimal for smooth plotting
+            time_since_last = current_time - self.last_successful_update
+            if time_since_last >= 0.030:  # 30 FPS = 33ms - prevents overload
+                if hasattr(self, 'scope_display') and self.scope_display:
+                    # Coordinate display updates to prevent conflicts
+                    if hasattr(self.scope_display, 'coordinatedUpdate'):
+                        self.scope_display.coordinatedUpdate()
+
+                self.last_successful_update = current_time
+
+        except Exception as e:
+            print(f"❌ SYNC ERROR: {e}")
+        finally:
+            self.update_lock = False
+
+    def processPendingBackendData(self):
+        """Process buffered backend data to prevent race conditions"""
+        try:
+            if self.pending_backend_data and hasattr(self, 'scope_display'):
+                # Use throttled display update to prevent flickering
+                self.display_throttler.throttle_call(
+                    lambda: self.scope_display.onBackendDataUpdated(self.pending_backend_data)
+                )
+        except Exception as e:
+            print(f"❌ PENDING DATA ERROR: {e}")
+
