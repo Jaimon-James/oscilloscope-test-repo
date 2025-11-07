@@ -2529,7 +2529,18 @@ class MainWindow(QMainWindow):
                     
                 except Exception as e:
                     print(f"❌ Error accessing display data: {e}")
-                    
+
+            if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'fft_window_widget'):
+        # Trigger FFT calculation and display with peak marker
+                if self.scope_display.fft_window_widget:
+            # Get the calculated frequency from measurements
+                    if all_channel_measurements:
+                # Use first channel's frequency for FFT peak marker
+                        first_ch = list(all_channel_measurements.keys())[0]
+                        peak_freq = all_channel_measurements[first_ch].get('frequency', 0.0)
+                        # Update FFT display with peak frequency marker
+                        self.scope_display.calculateAndDisplayFFT(peak_frequency=peak_freq)
+                                
             # Update the terminal display with measurements
             if all_channel_measurements:
                 self.updateMultiChannelMeasurements(all_channel_measurements)
@@ -2577,42 +2588,92 @@ the measure button.
             vrms = float(np.sqrt(np.mean(voltage_data**2)))  # RMS voltage
             amplitude = vpp / 2.0  # Amplitude (half of peak-to-peak)
             
-            # Frequency calculation
+            # Frequency calculation - USE CONFIGURED SAMPLING RATE
             frequency = 0.0
             try:
-                if time_array is not None and len(time_array) > 1:
-                    # Use time array for accurate frequency calculation
-                    time_data = np.array(time_array).flatten()
-                    sampling_rate = 1.0 / (time_data[1] - time_data[0]) if len(time_data) > 1 else 1000000
-                else:
-                    # Default sampling rate if no time data
-                    sampling_rate = 1000000  # 1MHz default
+                # CRITICAL FIX: Get sampling rate from backend configuration first
+                sampling_rate = None
                 
-                # Remove DC component for better frequency detection
-                voltage_ac = voltage_data - vavg
+                # Convert channel_key to integer index
+                try:
+                    channel_idx = int(channel_key)
+                except (ValueError, TypeError):
+                    # If channel_key is not numeric, try to extract from string like "CH1"
+                    if isinstance(channel_key, str) and channel_key.upper().startswith('CH'):
+                        channel_idx = int(channel_key[2:]) - 1  # Convert CH1 -> 0, CH2 -> 1, etc.
+                    else:
+                        channel_idx = 0  # Default to channel 0
                 
-                # Find zero crossings (positive going)
-                zero_crossings = []
-                for i in range(1, len(voltage_ac)):
-                    if voltage_ac[i-1] <= 0 and voltage_ac[i] > 0:
-                        zero_crossings.append(i)
+                # Get configured sampling rate from backend
+                if hasattr(self, 'backend_manager') and self.backend_manager:
+                    if hasattr(self.backend_manager, 'channel_configs'):
+                        if channel_idx < len(self.backend_manager.channel_configs):
+                            configured_rate = self.backend_manager.channel_configs[channel_idx].get('sampling_rate', None)
+                            if configured_rate is not None:
+                                # Convert string to int if needed (e.g., "9000" -> 9000)
+                                try:
+                                    sampling_rate = int(configured_rate)
+                                    print(f"📊 FREQ CALC: Using configured sampling rate for CH{channel_idx+1}: {sampling_rate}Hz")
+                                except (ValueError, TypeError):
+                                    print(f"⚠️ FREQ CALC: Invalid sampling rate format: {configured_rate}")
                 
-                # Calculate frequency from zero crossings
-                if len(zero_crossings) >= 2:
-                    # Calculate average period between zero crossings
-                    periods = []
-                    for i in range(1, len(zero_crossings)):
-                        period_samples = zero_crossings[i] - zero_crossings[i-1]
-                        period_time = period_samples / sampling_rate
-                        periods.append(period_time)
+                # Fallback: Calculate from time_array if configured rate not available
+                if sampling_rate is None or sampling_rate <= 0:
+                    if time_array is not None and len(time_array) > 1:
+                        time_data = np.array(time_array).flatten()
+                        dt = time_data[1] - time_data[0] if len(time_data) > 1 else None
+                        if dt and dt > 0:
+                            sampling_rate = 1.0 / dt
+                            print(f"📊 FREQ CALC: Calculated sampling rate from time data: {sampling_rate:.1f}Hz")
+                    else:
+                        sampling_rate = self.getActiveSamplingRate()
+                        print(f"📊 FREQ CALC: Using getActiveSamplingRate(): {sampling_rate}Hz")
+                
+                # Ensure we have a valid sampling rate
+                if sampling_rate is None or sampling_rate <= 0:
+                    sampling_rate = 8000  # Final fallback default
+                    print(f"⚠️ FREQ CALC: Using default sampling rate: {sampling_rate}Hz")
+                
+                # PREFERRED: Use backend's calculate_frequency method (uses configured sampling rate)
+                if hasattr(self, 'backend_manager') and self.backend_manager:
+                    if hasattr(self.backend_manager, 'calculate_frequency'):
+                        print(f"🔍 FREQ CALC: Calling backend.calculate_frequency with {len(voltage_data)} samples @ {sampling_rate}Hz")
+                        frequency = self.backend_manager.calculate_frequency(voltage_data, sampling_rate)
+                        if frequency > 0:
+                            print(f"✅ FREQ CALC: Backend FFT method returned: {frequency:.2f}Hz")
+                        else:
+                            print(f"⚠️ FREQ CALC: Backend method returned 0, trying fallback methods")
+                
+                # Fallback: Zero-crossing method if backend method failed
+                if frequency == 0.0:
+                    # Remove DC component for better frequency detection
+                    voltage_ac = voltage_data - vavg
                     
-                    if periods:
-                        avg_period = np.mean(periods)
-                        frequency = 1.0 / avg_period if avg_period > 0 else 0.0
+                    # Find zero crossings (positive going)
+                    zero_crossings = []
+                    for i in range(1, len(voltage_ac)):
+                        if voltage_ac[i-1] <= 0 and voltage_ac[i] > 0:
+                            zero_crossings.append(i)
+                    
+                    # Calculate frequency from zero crossings
+                    if len(zero_crossings) >= 2:
+                        # Calculate average period between zero crossings
+                        periods = []
+                        for i in range(1, len(zero_crossings)):
+                            period_samples = zero_crossings[i] - zero_crossings[i-1]
+                            period_time = period_samples / sampling_rate
+                            periods.append(period_time)
+                        
+                        if periods:
+                            avg_period = np.mean(periods)
+                            frequency = 1.0 / avg_period if avg_period > 0 else 0.0
+                            if frequency > 0:
+                                print(f"✅ FREQ CALC: Zero-crossing method returned: {frequency:.2f}Hz")
                 
-                # Alternative frequency calculation using FFT for better accuracy
+                # Final fallback: FFT method
                 if frequency == 0.0 and len(voltage_data) > 32:
                     try:
+                        voltage_ac = voltage_data - vavg
                         # Apply window function to reduce spectral leakage
                         windowed_data = voltage_ac * np.hanning(len(voltage_ac))
                         
@@ -2629,11 +2690,15 @@ the measure button.
                             # Find the frequency with maximum magnitude (excluding DC)
                             peak_idx = np.argmax(positive_magnitude[1:]) + 1
                             frequency = abs(positive_freqs[peak_idx])
-                    except:
-                        pass  # Fall back to zero crossing method
+                            if frequency > 0:
+                                print(f"✅ FREQ CALC: FFT fallback method returned: {frequency:.2f}Hz")
+                    except Exception as e:
+                        print(f"⚠️ FREQ CALC: FFT fallback error: {e}")
                         
             except Exception as e:
                 print(f"⚠️ Error calculating frequency for CH{channel_key}: {e}")
+                import traceback
+                traceback.print_exc()
                 frequency = 0.0
             
             measurements = {
@@ -2672,6 +2737,11 @@ the measure button.
                     if (channel_config.get('enabled', False) and
                         'sampling_rate' in channel_config):
                         sampling_rate = channel_config['sampling_rate']
+                        # Ensure it's an integer
+                        try:
+                            sampling_rate = int(sampling_rate)
+                        except (ValueError, TypeError):
+                            sampling_rate = 8000  # Fallback if conversion fails
                         print(f"📊 SAMPLING RATE: Using CH{channel_idx+1} rate: {sampling_rate}Hz")
                         return sampling_rate
 
@@ -2685,6 +2755,11 @@ the measure button.
                             'frequency' in channel_data):
                             # Use the channel's configured sampling rate if available
                             sampling_rate = channel_data.get('sampling_rate', 8000)
+                            # Ensure it's an integer
+                            try:
+                                sampling_rate = int(sampling_rate)
+                            except (ValueError, TypeError):
+                                sampling_rate = 8000  # Fallback if conversion fails
                             print(f"📊 SAMPLING RATE: From display data CH{channel_idx+1}: {sampling_rate}Hz")
                             return sampling_rate
 
@@ -2694,6 +2769,11 @@ the measure button.
                     if (channel_key in self.config and
                         self.config[channel_key].get('enabled', False)):
                         sampling_rate = self.config[channel_key].get('sampling_rate', 8000)
+                        # Ensure it's an integer
+                        try:
+                            sampling_rate = int(sampling_rate)
+                        except (ValueError, TypeError):
+                            sampling_rate = 8000  # Fallback if conversion fails
                         print(f"📊 SAMPLING RATE: From config {channel_key}: {sampling_rate}Hz")
                         return sampling_rate
 

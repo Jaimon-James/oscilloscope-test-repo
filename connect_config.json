@@ -12,7 +12,7 @@
             "color": "#FF0000"
         },
         "channel_1": {
-            "source_type": "COMPort",
+            "source_type": "File",
             "com_port": "COM3",
             "file_path": "C:/Users/Administrator/Desktop/oscilloscope-jaimon/Oscilloscope/KVOA_v3.1(27-08-2025)/bin_files/square_wave.bin",
             "sampling_rate": "9000",
@@ -47,7 +47,7 @@
     },
     "backend_status": {
         "is_active": true,
-        "last_activation": 1762337793.5981505,
+        "last_activation": 1762504781.2900798,
         "activation_source": "configuration_dialog"
     }
 }

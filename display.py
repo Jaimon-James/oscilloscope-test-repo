@@ -1243,6 +1243,11 @@ class FFTPlotWidget(QWidget):
         self.frequencies = []
         self.magnitudes = []
         self.setMinimumHeight(400)
+        
+        # Track if ranges have been set (to avoid constant rescaling)
+        self.ranges_initialized = False
+        self.x_range_set = False
+        self.y_range_set = False
 
         # Setup PyQtGraph plot widget
         import pyqtgraph as pg
@@ -1258,7 +1263,8 @@ class FFTPlotWidget(QWidget):
 
         # Set labels
         self.plot_widget.setLabel('left', 'Magnitude', units='dB')
-        self.plot_widget.setLabel('bottom', 'Frequency', units='Hz')
+        # Set frequency label - use 'Hz' as unit but we'll format ticks manually to prevent kHz conversion
+        self.plot_widget.setLabel('bottom', 'Frequency (Hz)')  # Explicitly show Hz in label
         self.plot_widget.setTitle('FFT Spectrum Analysis')
 
         # Create curve for FFT data
@@ -1271,10 +1277,67 @@ class FFTPlotWidget(QWidget):
         self.plot_widget.getAxis('bottom').setPen(pg.mkPen(color='white'))
         self.plot_widget.getAxis('left').setTextPen(pg.mkPen(color='white'))
         self.plot_widget.getAxis('bottom').setTextPen(pg.mkPen(color='white'))
+        
+        # CRITICAL FIX: Configure frequency axis to always show Hz (not kHz)
+        # PyQtGraph auto-formats large numbers to kHz, we need to prevent this
+        bottom_axis = self.plot_widget.getAxis('bottom')
+        
+        # Method 1: Use setStyle to control formatting
+        try:
+            # Disable automatic SI prefix scaling
+            bottom_axis.setStyle(showValues=True, autoExpandTextSpace=False)
+        except:
+            pass
+        
+        # Method 2: Set scale to prevent auto-conversion
+        # By setting scale to 1.0, PyQtGraph won't convert to kHz
+        try:
+            bottom_axis.setScale(1.0)
+        except:
+            pass
+        
+        # Method 3: Custom tick formatting - format ticks to always show Hz
+        # This is the most reliable method
+        def create_hz_tick_formatter():
+            """Create a tick formatter that always displays Hz"""
+            class HzFormatter:
+                def __call__(self, value, precision=3, useSI=True):
+                    # Always return the value as Hz, never convert to kHz
+                    try:
+                        val = float(value)
+                        # Format without SI prefix conversion
+                        if abs(val) >= 1000:
+                            return f"{val:.0f}"
+                        elif abs(val) >= 100:
+                            return f"{val:.1f}"
+                        else:
+                            return f"{val:.2f}"
+                    except:
+                        return str(value)
+            return HzFormatter()
+        
+        # Apply custom formatting
+        try:
+            # Set custom tick format - PyQtGraph will use this for formatting
+            # We'll update this when we know the frequency range
+            self.hz_formatter = create_hz_tick_formatter()
+        except Exception as e:
+            print(f"⚠️ FFT Plot: Could not set custom Hz formatter: {e}")
+        
+        # Disable auto-range on axis updates to prevent constant rescaling
+        self.plot_widget.enableAutoRange(axis='x', enable=False)
+        self.plot_widget.enableAutoRange(axis='y', enable=False)
 
     def updateData(self, frequencies, magnitudes):
         """Update FFT data and refresh the plot"""
         try:
+            # Convert to numpy arrays if needed
+            import numpy as np
+            if frequencies is not None:
+                frequencies = np.array(frequencies)
+            if magnitudes is not None:
+                magnitudes = np.array(magnitudes)
+            
             self.frequencies = frequencies
             self.magnitudes = magnitudes
 
@@ -1283,11 +1346,88 @@ class FFTPlotWidget(QWidget):
                 len(frequencies) > 1 and len(magnitudes) > 1 and
                 len(frequencies) == len(magnitudes)):
 
-                # Update the curve with new data
+                # Update the curve with new data (this doesn't change the view)
                 self.fft_curve.setData(frequencies, magnitudes)
 
-                # Auto-scale the view to fit the data
-                self.plot_widget.autoRange()
+                # CRITICAL FIX: Only set ranges on first update or when ranges need to change
+                # This prevents the graph from constantly jumping/rescaling
+                if not self.ranges_initialized or not self.x_range_set:
+                    # Set X-axis range (frequency) - only on first update or when needed
+                    freq_min = float(frequencies[0])
+                    freq_max = float(frequencies[-1])
+                    # Add small padding
+                    freq_padding = (freq_max - freq_min) * 0.05 if freq_max > freq_min else freq_max * 0.05
+                    self.plot_widget.setXRange(freq_min, freq_max + freq_padding, padding=0)
+                    self.x_range_set = True
+                    
+                    # CRITICAL FIX: Format frequency axis ticks to always show Hz (not kHz)
+                    # PyQtGraph auto-formats large numbers to kHz, so we need to format ticks manually
+                    bottom_axis = self.plot_widget.getAxis('bottom')
+                    try:
+                        # Let PyQtGraph generate tick positions automatically, but format labels ourselves
+                        # First, get the view range to determine appropriate tick spacing
+                        view_range = (freq_min, freq_max + freq_padding)
+                        range_size = view_range[1] - view_range[0]
+                        
+                        # Calculate appropriate number of ticks (5-10 ticks for good readability)
+                        if range_size > 0:
+                            # Determine tick spacing based on range
+                            if range_size >= 10000:
+                                tick_spacing = 2000  # 2 kHz spacing for large ranges
+                            elif range_size >= 1000:
+                                tick_spacing = 200   # 200 Hz spacing for medium ranges
+                            elif range_size >= 100:
+                                tick_spacing = 20    # 20 Hz spacing
+                            else:
+                                tick_spacing = range_size / 8  # ~8 ticks for small ranges
+                            
+                            # Generate tick positions
+                            first_tick = (freq_min // tick_spacing) * tick_spacing
+                            if first_tick < freq_min:
+                                first_tick += tick_spacing
+                            
+                            tick_positions = []
+                            tick_labels = []
+                            current_tick = first_tick
+                            
+                            while current_tick <= (freq_max + freq_padding):
+                                tick_positions.append(current_tick)
+                                # Format as Hz (never convert to kHz) - no decimal for large values
+                                if abs(current_tick) >= 1000:
+                                    tick_labels.append(f"{current_tick:.0f}")
+                                elif abs(current_tick) >= 100:
+                                    tick_labels.append(f"{current_tick:.0f}")
+                                else:
+                                    tick_labels.append(f"{current_tick:.1f}")
+                                current_tick += tick_spacing
+                            
+                            # Set custom ticks with Hz formatting
+                            if tick_positions:
+                                ticks = [(pos, label) for pos, label in zip(tick_positions, tick_labels)]
+                                bottom_axis.setTicks([ticks])
+                                print(f"🔍 FFT Plot: Set {len(ticks)} frequency ticks in Hz format")
+                        else:
+                            # Fallback: let PyQtGraph handle it but try to disable SI prefix
+                            pass
+                    except Exception as e:
+                        print(f"⚠️ FFT Plot: Could not set custom frequency ticks: {e}")
+                        import traceback
+                        traceback.print_exc()
+                    
+                    print(f"🔍 FFT Plot: X-axis range set to {freq_min:.1f} - {freq_max + freq_padding:.1f} Hz")
+                
+                if not self.ranges_initialized or not self.y_range_set:
+                    # Set Y-axis range (magnitude) - only on first update or when needed
+                    mag_min = float(np.min(magnitudes))
+                    mag_max = float(np.max(magnitudes))
+                    # Add padding for better visibility
+                    mag_range = mag_max - mag_min if mag_max > mag_min else 20.0
+                    mag_padding = mag_range * 0.1
+                    self.plot_widget.setYRange(mag_min - mag_padding, mag_max + mag_padding, padding=0)
+                    self.y_range_set = True
+                    print(f"🔍 FFT Plot: Y-axis range set to {mag_min - mag_padding:.1f} - {mag_max + mag_padding:.1f} dB")
+                
+                self.ranges_initialized = True
 
                 print(f"🔍 FFT Plot: Updated with {len(frequencies)} points")
                 print(f"🔍 FFT Plot: Frequency range: {frequencies[0]:.1f} to {frequencies[-1]:.1f} Hz")
@@ -1301,6 +1441,14 @@ class FFTPlotWidget(QWidget):
             print(f"🔍 FFT Plot: Error updating data - {e}")
             import traceback
             traceback.print_exc()
+    
+    def resetRanges(self):
+        """Reset ranges to allow auto-scaling on next update (call this when you want to rescale)"""
+        self.ranges_initialized = False
+        self.x_range_set = False
+        self.y_range_set = False
+        self.plot_widget.enableAutoRange(axis='x', enable=True)
+        self.plot_widget.enableAutoRange(axis='y', enable=True)
 
 
 
@@ -2271,6 +2419,18 @@ class ResponsiveOscilloscopeDisplay(QWidget):
         
         # Apply window function
         windowed_data = self.applyWindow(y_values)
+
+         # CRITICAL FIX: Use actual sampling rate from time data
+        if hasattr(self, 'waveform_data') and len(self.waveform_data) > 1:
+            # Extract time values to calculate actual sampling rate
+            time_values = np.array([x for x, y in self.waveform_data])
+            if len(time_values) > 1:
+                dt = time_values[1] - time_values[0]
+                sampling_rate = 1.0 / dt if dt > 0 else 10000
+            else:
+                sampling_rate = 10000  # Default fallback
+        else:
+            sampling_rate = 10000  # Default fallback
         
         # Perform FFT with specified points (use powers of 2 for efficiency)
         fft_size = 2 ** self.fft_pts if self.fft_pts > 0 else len(windowed_data)
@@ -2285,7 +2445,13 @@ class ResponsiveOscilloscopeDisplay(QWidget):
         
         # Calculate FFT using numpy (backend uses scipy but numpy is compatible)
         fft_result = np.fft.fft(windowed_data)
-        frequencies = np.fft.fftfreq(fft_size, d=0.01)  # 0.01 is time step (100 Hz sampling rate)
+        frequencies = np.fft.fftfreq(fft_size, d=1.0/sampling_rate)
+        
+        if len(y_values) > 4 and hasattr(self, 'parent') and hasattr(self.parent, 'backend_manager'):
+         backend = self.parent.backend_manager
+        if backend:
+            self.dominant_frequency = backend.calculate_frequency(y_values, sampling_rate)
+            self.formatted_frequency = f"{self.dominant_frequency:.2f} Hz"  # 0.01 is time step (100 Hz sampling rate)
         
         # Take only positive frequencies (first half)
         positive_freqs = frequencies[:fft_size//2]
