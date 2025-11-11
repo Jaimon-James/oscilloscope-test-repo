@@ -13,7 +13,7 @@ include_files = [
     "main.py",
     "ab_knob.py",
     "config_manager.py",
-    "configuration_dialog.py",
+    "channel_config_dialog.py",
     "display.py",
     "pyqtgraph_display.py",
     "utils.py",

@@ -3106,7 +3106,8 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
         print("🔧 CONFIGURATION: openConfigurationDialog method called")
         try:
             print("🔧 CONFIGURATION: Creating ConfigurationDialog instance...")
-            from configuration_dialog import ConfigurationDialog
+            from channel_config_dialog import ConfigurationDialog
+            from PyQt5.QtWidgets import QDialog
             
             dialog = ConfigurationDialog(parent=self)
             print("🔧 CONFIGURATION: Dialog created, connecting signals...")
@@ -3116,9 +3117,9 @@ class ResponsiveVirtualOscilloscope(QMainWindow):
             dialog.configurationChanged.connect(self.onConfigurationChanged)
             
             result = dialog.exec_()
-            print(f"🔧 Dialog result: {result} (Accepted={dialog.Accepted})")
+            print(f"🔧 Dialog result: {result} (Accepted={QDialog.Accepted})")
             
-            if result == dialog.Accepted:
+            if result == QDialog.Accepted:
                 print("✅ Configuration dialog completed - backend activation may have been triggered")
             else:
                 print("❌ Configuration dialog was cancelled")
