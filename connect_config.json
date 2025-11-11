@@ -13,7 +13,7 @@
         },
         "channel_1": {
             "source_type": "File",
-            "com_port": "COM3",
+            "com_port": "COM5",
             "file_path": "C:/Users/Administrator/Desktop/oscilloscope-jaimon/Oscilloscope/KVOA_v3.1(27-08-2025)/bin_files/square_wave.bin",
             "sampling_rate": "9000",
             "bit_depth": "int16",
@@ -24,12 +24,12 @@
         },
         "channel_2": {
             "source_type": "COMPort",
-            "com_port": "COM3",
+            "com_port": "COM5",
             "file_path": "C:/Users/Administrator/Desktop/oscilloscope-jaimon/Oscilloscope/KVOA_v3.1(27-08-2025)/bin_files/square_wave.bin",
             "sampling_rate": "9000",
             "bit_depth": "int16",
             "data_format": "2's Complement",
-            "endianness": "Big Endian",
+            "endianness": "Little Endian",
             "enabled": true,
             "color": "#0000FF"
         },
@@ -47,7 +47,7 @@
     },
     "backend_status": {
         "is_active": true,
-        "last_activation": 1762504781.2900798,
+        "last_activation": 1762763815.2576342,
         "activation_source": "configuration_dialog"
     }
 }

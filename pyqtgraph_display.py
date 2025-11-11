@@ -2219,24 +2219,41 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
                     self.fft_cache_hashes[ch] = data_hash
                     
                     # OPTIMIZED: Downsample data for FFT if too large (performance boost)
-                    if len(channel_data) > 1024:
+                    window_size = 1024
+                    if len(channel_data) > window_size:
                         # Downsample to 1024 points for FFT (reduces calculation by ~4x)
-                        step = len(channel_data) // 1024
+                        step = len(channel_data) // window_size
                         channel_data = channel_data[::step]
                     
-                    # Calculate FFT using numpy (faster than scipy for this use case)
-                    fft_result = np.fft.fft(channel_data)
-                    freqs = np.fft.fftfreq(len(channel_data), d=1.0/10000)  # 10kHz sample rate
+                    # Use FFTProcessor to compute FFT with windowing
+                    from display import FFTProcessor
+                    # Get actual sampling rate if available
+                    sample_rate = 10000.0  # Default 10kHz
+                    if hasattr(self, 'data_source_manager') and self.data_source_manager:
+                        try:
+                            display_data = self.data_source_manager.get_display_data()
+                            if 'channels' in display_data and ch in display_data['channels']:
+                                channel_info = display_data['channels'][ch]
+                                time_data = channel_info.get('time_data', [])
+                                if len(time_data) > 1:
+                                    dt = time_data[1] - time_data[0] if len(time_data) > 1 else None
+                                    if dt and dt > 0:
+                                        sample_rate = 1.0 / dt
+                        except:
+                            pass
                     
-                    # Take only positive frequencies
-                    positive_freq_idx = freqs > 0
-                    positive_freqs = freqs[positive_freq_idx]
-                    positive_magnitudes = np.abs(fft_result[positive_freq_idx])
+                    # Use FFTProcessor to compute FFT
+                    freqs, magnitude = FFTProcessor.compute_fft(
+                        channel_data,
+                        window_size=window_size,
+                        window_type=1,  # Hann window
+                        sample_rate=sample_rate
+                    )
                     
                     # Store in cache
                     self.fft_cache[ch] = {
-                        'frequencies': positive_freqs,
-                        'magnitudes': positive_magnitudes
+                        'frequencies': freqs,
+                        'magnitudes': magnitude
                     }
                 
                 # Use cached FFT data
@@ -2670,8 +2687,6 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             channel_idx: Channel index (0-3)
         """
         try:
-            from display import compute_fft, scale_fft
-
             # Get actual sampling rate from backend or time data
             sampling_rate = None
             provided_time_data = time_data  # Store provided time_data
@@ -2769,11 +2784,32 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             print(f"🔍 FFT: Calculating with {len(data)} samples, fs={fs:.1f}Hz, window={window} (PyQtGraph)")
             print(f"🔍 FFT: Data range: {np.min(data):.3f} to {np.max(data):.3f}")
 
-            # Compute FFT using new implementation with actual sampling rate
-            freqs, fft_vals = compute_fft(data, fs, window)
+            # Convert window name to window type
+            window_type = 1  # Default to Hann
+            window_name = window.lower() if isinstance(window, str) else "hann"
+            if window_name == "rectangular":
+                window_type = 0
+            elif window_name == "hann" or window_name == "hanning":
+                window_type = 1
+            elif window_name == "hamming":
+                window_type = 2
+            elif window_name == "blackman":
+                window_type = 3
+            elif window_name == "kaiser":
+                window_type = 4
 
-            # Scale FFT results (default to dB)
-            fft_mag = scale_fft(fft_vals, len(data), fs, scale="dB")
+            # Use FFTProcessor to compute FFT with windowing
+            from display import FFTProcessor
+            window_size = len(data)
+            freqs, magnitude = FFTProcessor.compute_fft(
+                data,
+                window_size=window_size,
+                window_type=window_type,
+                sample_rate=fs
+            )
+
+            # Apply scaling (dB scale for display)
+            fft_mag = FFTProcessor.apply_scaling(magnitude, scaling_type=1)  # 1 = dB
 
             print(f"🔍 FFT: Calculated {len(freqs)} frequency points (PyQtGraph)")
             print(f"🔍 FFT: Frequency range: 0 to {freqs[-1]:.1f}Hz")

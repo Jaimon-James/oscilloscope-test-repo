@@ -588,7 +588,7 @@ class BackendProcessingPool(QObject):
  
     
     def _parallel_fft(self, waveform_data):
-        """Parallel FFT calculation"""
+        """Parallel FFT calculation using FFTProcessor"""
         try:
             # Optimized FFT calculation
             if len(waveform_data) < 4:
@@ -596,17 +596,19 @@ class BackendProcessingPool(QObject):
             
             y_values = np.array([y for _, y in waveform_data])
             
-            # Vectorized FFT with optimizations
-            window = np.hanning(len(y_values))
-            windowed_data = y_values * window
-            fft_result = np.fft.fft(windowed_data)
-            frequencies = np.fft.fftfreq(len(windowed_data), d=1/self.sample_rate)
-            half = len(frequencies) // 2
-            pos = frequencies[:half]    
-            magnitude = np.abs(fft_result[:half])
-            magnitude = magnitude / (np.sum(window) / 2 + 1e-12)
-            magnitude_db = 20 * np.log10(magnitude + 1e-12)
-            return list(zip(pos, magnitude_db))
+            # Use FFTProcessor to compute FFT with windowing
+            window_size = len(y_values)
+            freqs, magnitude = FFTProcessor.compute_fft(
+                y_values,
+                window_size=window_size,
+                window_type=1,  # Hann window
+                sample_rate=self.sample_rate
+            )
+            
+            # Apply scaling (dB scale)
+            magnitude_db = FFTProcessor.apply_scaling(magnitude, scaling_type=1)  # 1 = dB
+            
+            return list(zip(freqs, magnitude_db))
         except Exception as e:
             print(f"Parallel FFT error: {e}")
             return []
@@ -831,6 +833,164 @@ CircularBuffer = UltraFastCircularBuffer
 
 # NEW FFT IMPLEMENTATION - Based on your sample code
 
+class FFTProcessor:
+    """FFT processing class with windowing, scaling, and peak detection"""
+    
+    @staticmethod
+    def apply_window(data, window_type=0, kaiser_beta=14.0):
+        """Apply window function to reduce spectral leakage
+        
+        Args:
+            data: Input data array
+            window_type: 0=Rectangular, 1=Hann, 2=Hamming, 3=Blackman, 4=Kaiser
+            kaiser_beta: Beta parameter for Kaiser window (default 14.0)
+        
+        Returns:
+            Windowed data array
+        """
+        N = len(data)
+        
+        if window_type == 0:  # Rectangular
+            w = np.ones(N)
+        elif window_type == 1:  # Hann
+            w = np.hanning(N)
+        elif window_type == 2:  # Hamming
+            w = np.hamming(N)
+        elif window_type == 3:  # Blackman
+            w = np.blackman(N)
+        elif window_type == 4:  # Kaiser
+            from scipy.signal import kaiser
+            w = kaiser(N, kaiser_beta)
+        else:
+            w = np.hanning(N)  # Default to Hann
+        
+        return data * w
+    
+    @staticmethod
+    def compute_fft(data, window_size=1024, window_type=0, sample_rate=1000, kaiser_beta=14.0):
+        """Compute FFT with windowing
+        
+        Args:
+            data: Input data array
+            window_size: FFT size (default 1024)
+            window_type: Window type (0=Rectangular, 1=Hann, 2=Hamming, 3=Blackman, 4=Kaiser)
+            sample_rate: Sampling rate in Hz (default 1000)
+            kaiser_beta: Beta parameter for Kaiser window (default 14.0)
+        
+        Returns:
+            frequencies: Frequency array (positive frequencies only)
+            magnitude: Magnitude spectrum (positive frequencies only)
+        """
+        # Ensure data is numpy array
+        data = np.array(data)
+        
+        # Handle data length vs window_size
+        if len(data) < window_size:
+            # Zero-pad if data is shorter than window_size
+            padded_data = np.zeros(window_size)
+            padded_data[:len(data)] = data
+            data = padded_data
+        elif len(data) > window_size:
+            # Truncate if data is longer than window_size
+            data = data[:window_size]
+        
+        # Apply window function
+        windowed_data = FFTProcessor.apply_window(data, window_type, kaiser_beta)
+        
+        # Compute FFT
+        fft_data = np.fft.fft(windowed_data, n=window_size)
+        
+        # Generate frequency array
+        freqs = np.fft.fftfreq(window_size, d=1.0/sample_rate)
+        
+        # Return positive frequencies and magnitudes
+        positive_mask = freqs >= 0
+        return freqs[positive_mask], np.abs(fft_data[positive_mask])
+    
+    @staticmethod
+    def apply_scaling(magnitude, scaling_type=0):
+        """Apply scaling to magnitude
+        
+        Args:
+            magnitude: Magnitude spectrum
+            scaling_type: 0=Linear, 1=dB, 2=Peak Normalized
+        
+        Returns:
+            Scaled magnitude array
+        """
+        if scaling_type == 0:  # Linear
+            return magnitude
+        elif scaling_type == 1:  # dB
+            return 20 * np.log10(magnitude + 1e-12)
+        elif scaling_type == 2:  # Peak Normalized
+            peak = np.max(magnitude)
+            return magnitude / peak if peak > 0 else magnitude
+        else:
+            return magnitude
+    
+    @staticmethod
+    def full_fft_analysis(data, window_size=1024, window_type=0, scaling_type=0, 
+                         sample_rate=1000, kaiser_beta=14.0):
+        """Complete FFT analysis pipeline
+        
+        Args:
+            data: Input data array
+            window_size: FFT size (default 1024)
+            window_type: Window type (0=Rectangular, 1=Hann, 2=Hamming, 3=Blackman, 4=Kaiser)
+            scaling_type: Scaling type (0=Linear, 1=dB, 2=Peak Normalized)
+            sample_rate: Sampling rate in Hz (default 1000)
+            kaiser_beta: Beta parameter for Kaiser window (default 14.0)
+        
+        Returns:
+            frequencies: Frequency array (positive frequencies only)
+            scaled_magnitude: Scaled magnitude spectrum
+        """
+        # Compute FFT
+        freqs, magnitude = FFTProcessor.compute_fft(
+            data, window_size, window_type, sample_rate, kaiser_beta
+        )
+        
+        # Apply scaling
+        scaled_magnitude = FFTProcessor.apply_scaling(magnitude, scaling_type)
+        
+        return freqs, scaled_magnitude
+    
+    @staticmethod
+    def find_peaks(freqs, magnitude, num_peaks=5, threshold=None):
+        """Find frequency peaks in FFT result
+        
+        Args:
+            freqs: Frequency array
+            magnitude: Magnitude spectrum
+            num_peaks: Number of peaks to find (default 5)
+            threshold: Minimum peak height (None = 10% of max)
+        
+        Returns:
+            top_freqs: Array of peak frequencies
+            top_magnitudes: Array of peak magnitudes
+        """
+        from scipy.signal import find_peaks
+        
+        if threshold is None:
+            threshold = np.max(magnitude) * 0.1  # 10% of peak
+            
+        peaks, properties = find_peaks(magnitude, height=threshold)
+        
+        if len(peaks) == 0:
+            return [], []
+            
+        # Sort peaks by magnitude
+        peak_magnitudes = magnitude[peaks]
+        sorted_indices = np.argsort(peak_magnitudes)[::-1]
+        
+        # Return top N peaks
+        top_peaks = peaks[sorted_indices[:num_peaks]]
+        top_freqs = freqs[top_peaks]
+        top_magnitudes = peak_magnitudes[sorted_indices[:num_peaks]]
+        
+        return top_freqs, top_magnitudes
+
+
 def apply_window(data, window="hann"):
     """Apply window function to reduce spectral leakage"""
     N = len(data)
@@ -908,8 +1068,8 @@ class FFTWindow(QWidget):
         self.hidden_x = -self.default_width
 
         # Mouse interaction properties
-        self.dragging = False
-        self.resizing = False
+        self.dragging = True
+        self.resizing = True
         self.resize_edge = None
         self.drag_start_pos = None
         self.resize_start_pos = None
@@ -950,8 +1110,8 @@ class FFTWindow(QWidget):
         title_layout = QHBoxLayout(self.title_bar)
         title_layout.setContentsMargins(10, 5, 10, 5)
 
-        title_label = QLabel("FFT Analysis")
-        title_label.setStyleSheet("color: #00B4C8; font-weight: bold; font-size: 12px; border: none;")
+        self.title_label = QLabel("FFT Analysis")
+        self.title_label.setStyleSheet("color: #00B4C8; font-weight: bold; font-size: 12px; border: none;")
 
         close_button = QPushButton("×")
         close_button.setFixedSize(20, 20)
@@ -970,7 +1130,7 @@ class FFTWindow(QWidget):
         """)
         close_button.clicked.connect(self.hideWindow)
 
-        title_layout.addWidget(title_label)
+        title_layout.addWidget(self.title_label)
         title_layout.addStretch()
         title_layout.addWidget(close_button)
 
@@ -1064,6 +1224,12 @@ class FFTWindow(QWidget):
         """Called when hide animation finishes"""
         self.hide()
         print(f"🔍 FFT Window: Hidden (visible={self.is_visible}, widget_visible={self.isVisible()})")
+
+    def updateTitle(self, channel_name="Unknown"):
+        """Update the FFT window title to show which channel is being analyzed"""
+        if hasattr(self, 'title_label'):
+            self.title_label.setText(f"FFT Analysis - {channel_name}")
+            print(f"🔍 FFT Window: Title updated to show {channel_name}")
 
     def mousePressEvent(self, event):
         """Handle mouse press for dragging and resizing"""
@@ -1298,36 +1464,7 @@ class FFTPlotWidget(QWidget):
         
         # Method 3: Custom tick formatting - format ticks to always show Hz
         # This is the most reliable method
-        def create_hz_tick_formatter():
-            """Create a tick formatter that always displays Hz"""
-            class HzFormatter:
-                def __call__(self, value, precision=3, useSI=True):
-                    # Always return the value as Hz, never convert to kHz
-                    try:
-                        val = float(value)
-                        # Format without SI prefix conversion
-                        if abs(val) >= 1000:
-                            return f"{val:.0f}"
-                        elif abs(val) >= 100:
-                            return f"{val:.1f}"
-                        else:
-                            return f"{val:.2f}"
-                    except:
-                        return str(value)
-            return HzFormatter()
-        
-        # Apply custom formatting
-        try:
-            # Set custom tick format - PyQtGraph will use this for formatting
-            # We'll update this when we know the frequency range
-            self.hz_formatter = create_hz_tick_formatter()
-        except Exception as e:
-            print(f"⚠️ FFT Plot: Could not set custom Hz formatter: {e}")
-        
-        # Disable auto-range on axis updates to prevent constant rescaling
-        self.plot_widget.enableAutoRange(axis='x', enable=False)
-        self.plot_widget.enableAutoRange(axis='y', enable=False)
-
+    
     def updateData(self, frequencies, magnitudes):
         """Update FFT data and refresh the plot"""
         try:
@@ -2361,8 +2498,8 @@ class ResponsiveOscilloscopeDisplay(QWidget):
             self.fft_window_widget.hideWindow()
         print("🔍 FFT: Window hidden")
 
-    def calculateAndDisplayFFT(self, data, window="hann"):
-        """Calculate FFT using the new implementation and display results"""
+    def calculateAndDisplayFFT(self, data, window="hann", channel_idx=0):
+        """Calculate FFT using FFTProcessor and display results with actual sampling rate"""
         try:
             # Convert data to numpy array
             if isinstance(data, list):
@@ -2372,18 +2509,75 @@ class ResponsiveOscilloscopeDisplay(QWidget):
                 print("🔍 FFT: Insufficient data for calculation")
                 return
 
-            # Use sampling rate from backend or default
-            fs = 10000.0  # 10kHz default sampling rate
+            # CRITICAL: Get actual sampling rate from backend or parent
+            fs = None
+            
+            # Try to get sampling rate from parent (MainWindow) backend_manager
+            if hasattr(self, 'parent') and hasattr(self.parent, 'backend_manager'):
+                try:
+                    backend_manager = self.parent.backend_manager
+                    if hasattr(backend_manager, 'channel_configs'):
+                        channel_config = backend_manager.channel_configs.get(channel_idx, {})
+                        fs = channel_config.get('sampling_rate', None)
+                        if fs:
+                            fs = float(fs)
+                            print(f"🔍 FFT: Using sampling rate from backend channel config: {fs:.1f}Hz")
+                    
+                    # If not found in config, try to get from display data
+                    if fs is None and hasattr(backend_manager, 'get_display_data'):
+                        display_data = backend_manager.get_display_data()
+                        if 'channels' in display_data and channel_idx in display_data['channels']:
+                            channel_data = display_data['channels'][channel_idx]
+                            time_data = channel_data.get('time_data', [])
+                            if len(time_data) > 1:
+                                dt = time_data[1] - time_data[0] if len(time_data) > 1 else None
+                                if dt and dt > 0:
+                                    fs = 1.0 / dt
+                                    print(f"🔍 FFT: Calculated sampling rate from backend time data: {fs:.1f}Hz")
+                except Exception as e:
+                    print(f"⚠️ FFT: Error getting sampling rate from backend: {e}")
+            
+            # Fallback to default if not found
+            if fs is None or fs <= 0:
+                fs = 10000.0  # 10kHz default fallback
+                print(f"⚠️ FFT: Using default sampling rate: {fs:.1f}Hz (actual rate not available)")
 
-            print(f"🔍 FFT: Calculating with {len(data)} samples, fs={fs}Hz, window={window}")
+            print(f"🔍 FFT: Calculating with {len(data)} samples, fs={fs:.1f}Hz, window={window}")
 
-            # Compute FFT using new implementation
-            freqs, fft_vals = compute_fft(data, fs, window)
+            # Convert window name to window type
+            window_type = 1  # Default to Hann
+            window_name = window.lower() if isinstance(window, str) else "hann"
+            if window_name == "rectangular":
+                window_type = 0
+            elif window_name == "hann" or window_name == "hanning":
+                window_type = 1
+            elif window_name == "hamming":
+                window_type = 2
+            elif window_name == "blackman":
+                window_type = 3
+            elif window_name == "kaiser":
+                window_type = 4
 
-            # Scale FFT results (default to dB)
-            fft_mag = scale_fft(fft_vals, len(data), fs, scale="dB")
+            # Use FFTProcessor to compute FFT
+            window_size = len(data)
+            freqs, magnitude = FFTProcessor.compute_fft(
+                data, 
+                window_size=window_size, 
+                window_type=window_type, 
+                sample_rate=fs
+            )
 
-            print(f"🔍 FFT: Calculated {len(freqs)} frequency points")
+            # Apply scaling (dB scale for display)
+            fft_mag = FFTProcessor.apply_scaling(magnitude, scaling_type=1)  # 1 = dB
+
+            # Find peak frequency for verification
+            if len(fft_mag) > 1:
+                peak_idx = np.argmax(fft_mag[1:]) + 1  # Exclude DC
+                peak_freq = freqs[peak_idx] if peak_idx < len(freqs) else 0
+                peak_mag = fft_mag[peak_idx] if peak_idx < len(fft_mag) else 0
+                print(f"🔍 FFT: Peak detected at {peak_freq:.2f}Hz with magnitude {peak_mag:.1f}dB")
+
+            print(f"🔍 FFT: Calculated {len(freqs)} frequency points, frequency range: 0-{freqs[-1]:.1f}Hz")
 
             # Update FFT window if it exists
             if self.fft_window_widget:
@@ -2392,6 +2586,8 @@ class ResponsiveOscilloscopeDisplay(QWidget):
 
         except Exception as e:
             print(f"🔍 FFT: Calculation error - {e}")
+            import traceback
+            traceback.print_exc()
 
     def toggleFFTWindow(self):
         """Toggle FFT window visibility (keyboard shortcut F)"""
@@ -2410,17 +2606,14 @@ class ResponsiveOscilloscopeDisplay(QWidget):
         super().closeEvent(event)
     
     def generateFFTData(self):
-        """Generate FFT frequency domain data from current waveform using backend processing"""
+        """Generate FFT frequency domain data from current waveform using FFTProcessor"""
         if len(self.waveform_data) < 2:
             return
             
         # Extract y-values for FFT calculation
         y_values = np.array([y for _, y in self.waveform_data])
         
-        # Apply window function
-        windowed_data = self.applyWindow(y_values)
-
-         # CRITICAL FIX: Use actual sampling rate from time data
+        # CRITICAL FIX: Use actual sampling rate from time data
         if hasattr(self, 'waveform_data') and len(self.waveform_data) > 1:
             # Extract time values to calculate actual sampling rate
             time_values = np.array([x for x, y in self.waveform_data])
@@ -2432,47 +2625,54 @@ class ResponsiveOscilloscopeDisplay(QWidget):
         else:
             sampling_rate = 10000  # Default fallback
         
-        # Perform FFT with specified points (use powers of 2 for efficiency)
-        fft_size = 2 ** self.fft_pts if self.fft_pts > 0 else len(windowed_data)
-        if fft_size > len(windowed_data):
+        # Determine window size (use powers of 2 for efficiency)
+        fft_size = 2 ** self.fft_pts if self.fft_pts > 0 else len(y_values)
+        if fft_size < len(y_values):
+            # Truncate if needed
+            y_values = y_values[:fft_size]
+        elif fft_size > len(y_values):
             # Zero-pad if needed
             padded_data = np.zeros(fft_size)
-            padded_data[:len(windowed_data)] = windowed_data
-            windowed_data = padded_data
-        elif fft_size < len(windowed_data):
-            # Truncate if needed
-            windowed_data = windowed_data[:fft_size]
+            padded_data[:len(y_values)] = y_values
+            y_values = padded_data
         
-        # Calculate FFT using numpy (backend uses scipy but numpy is compatible)
-        fft_result = np.fft.fft(windowed_data)
-        frequencies = np.fft.fftfreq(fft_size, d=1.0/sampling_rate)
+        # Convert window name to window type
+        window_type = 1  # Default to Hann
+        if hasattr(self, 'current_fft_window'):
+            window_name = self.current_fft_window.lower()
+            if window_name == "rectangular":
+                window_type = 0
+            elif window_name == "hann" or window_name == "hanning":
+                window_type = 1
+            elif window_name == "hamming":
+                window_type = 2
+            elif window_name == "blackman":
+                window_type = 3
+            elif window_name == "kaiser":
+                window_type = 4
+        
+        # Use FFTProcessor to compute FFT with windowing
+        freqs, magnitude = FFTProcessor.compute_fft(
+            y_values, 
+            window_size=fft_size, 
+            window_type=window_type, 
+            sample_rate=sampling_rate
+        )
+        
+        # Apply scaling (dB scale for display)
+        magnitude_db = FFTProcessor.apply_scaling(magnitude, scaling_type=1)  # 1 = dB
         
         if len(y_values) > 4 and hasattr(self, 'parent') and hasattr(self.parent, 'backend_manager'):
-         backend = self.parent.backend_manager
-        if backend:
-            self.dominant_frequency = backend.calculate_frequency(y_values, sampling_rate)
-            self.formatted_frequency = f"{self.dominant_frequency:.2f} Hz"  # 0.01 is time step (100 Hz sampling rate)
-        
-        # Take only positive frequencies (first half)
-        positive_freqs = frequencies[:fft_size//2]
-        magnitude = np.abs(fft_result[:fft_size//2])
-        
-        # Convert to logarithmic scale for display
-        magnitude_db = 20 * np.log10(magnitude + 1e-10)  # Add small value to avoid log(0)
-        
-        # Calculate dominant frequency using backend function
-        if len(y_values) > 4:
-            # Backend calculate_frequency removed
-            # self.dominant_frequency = calculate_frequency(y_values, sampling_rate=100)  # 100 Hz sampling
-            # self.formatted_frequency, _ = format_frequency(self.dominant_frequency)
-            self.dominant_frequency = 0.0
-            self.formatted_frequency = "0.0 Hz"
+            backend = self.parent.backend_manager
+            if backend:
+                self.dominant_frequency = backend.calculate_frequency(y_values, sampling_rate)
+                self.formatted_frequency = f"{self.dominant_frequency:.2f} Hz"
         else:
             self.dominant_frequency = 0.0
             self.formatted_frequency = "0.0 Hz"
         
         # Store FFT data as (frequency, magnitude) pairs
-        self.fft_data = list(zip(positive_freqs, magnitude_db))
+        self.fft_data = list(zip(freqs, magnitude_db))
     
     def applyWindow(self, data):
         """Apply selected window function to data"""

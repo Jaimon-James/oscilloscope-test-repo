@@ -269,7 +269,7 @@ class MainWindow(QMainWindow):
         # ANTI-FLICKERING: Rate limiting for display updates
         self.last_display_update_time = 0
         self.min_display_update_interval = 0.033  # 30 FPS minimum (33ms)
-
+    
         
         # Application state
         self.is_running = True  # Track run/stop state - start in running state since data acquisition starts automatically
@@ -2674,22 +2674,22 @@ the measure button.
                 if frequency == 0.0 and len(voltage_data) > 32:
                     try:
                         voltage_ac = voltage_data - vavg
-                        # Apply window function to reduce spectral leakage
-                        windowed_data = voltage_ac * np.hanning(len(voltage_ac))
                         
-                        # Compute FFT
-                        fft = np.fft.fft(windowed_data)
-                        freqs = np.fft.fftfreq(len(windowed_data), 1/sampling_rate)
+                        # Use FFTProcessor to compute FFT with windowing
+                        from display import FFTProcessor
+                        window_size = len(voltage_ac)
+                        freqs, magnitude = FFTProcessor.compute_fft(
+                            voltage_ac,
+                            window_size=window_size,
+                            window_type=1,  # Hann window
+                            sample_rate=sampling_rate
+                        )
                         
                         # Find peak frequency (ignore DC component)
-                        magnitude = np.abs(fft)
-                        positive_freqs = freqs[:len(freqs)//2]
-                        positive_magnitude = magnitude[:len(magnitude)//2]
-                        
-                        if len(positive_magnitude) > 1:
+                        if len(magnitude) > 1:
                             # Find the frequency with maximum magnitude (excluding DC)
-                            peak_idx = np.argmax(positive_magnitude[1:]) + 1
-                            frequency = abs(positive_freqs[peak_idx])
+                            peak_idx = np.argmax(magnitude[1:]) + 1
+                            frequency = abs(freqs[peak_idx])
                             if frequency > 0:
                                 print(f"✅ FREQ CALC: FFT fallback method returned: {frequency:.2f}Hz")
                     except Exception as e:
@@ -4361,9 +4361,39 @@ RUN:      {run_state}"""
             self.FFT_Toggle.setText("ON")
             print("🔍 FFT: Panel turned ON")
 
+            # Check if a channel is selected - if not, automatically select one
+            if hasattr(self, 'Channel_Selection'):
+                current_channel = self.Channel_Selection.currentText()
+                if current_channel == "None":
+                    # Find the first enabled channel, or default to CH1
+                    selected_channel = "CH1"  # Default fallback
+                    
+                    # Check for enabled channels in display
+                    if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'channel_enabled'):
+                        for ch_idx in range(4):
+                            if self.scope_display.channel_enabled[ch_idx]:
+                                selected_channel = f"CH{ch_idx + 1}"
+                                print(f"🔍 FFT: Auto-selected first enabled channel: {selected_channel}")
+                                break
+                    else:
+                        # If we can't check enabled state, default to CH1
+                        selected_channel = "CH1"
+                        print(f"🔍 FFT: No channel selected, auto-selecting default: {selected_channel}")
+                    
+                    # Set the channel selection
+                    self.Channel_Selection.setCurrentText(selected_channel)
+                    print(f"🔍 FFT: Channel selection automatically set to {selected_channel}")
+
             # Show the FFT window
             if hasattr(self, 'scope_display'):
                 self.scope_display.showFFTWindow()
+                
+                # Update FFT window title immediately with selected channel
+                if hasattr(self, 'Channel_Selection'):
+                    current_channel = self.Channel_Selection.currentText()
+                    if current_channel != "None" and hasattr(self.scope_display, 'fft_window_widget'):
+                        if self.scope_display.fft_window_widget and hasattr(self.scope_display.fft_window_widget, 'updateTitle'):
+                            self.scope_display.fft_window_widget.updateTitle(current_channel)
 
                 # Start FFT calculations immediately
                 self.triggerFFTCalculation()
@@ -4418,6 +4448,11 @@ RUN:      {run_state}"""
             return
 
         print(f"🔍 FFT: Calculating for {channel} (index {channel_idx}) with {window} window")
+
+        # Update FFT window title to show which channel is being analyzed
+        if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'fft_window_widget'):
+            if self.scope_display.fft_window_widget and hasattr(self.scope_display.fft_window_widget, 'updateTitle'):
+                self.scope_display.fft_window_widget.updateTitle(channel)
 
         # Use the FFT calculation method that automatically gets data from the channel
         if hasattr(self.scope_display, 'calculateAndDisplayFFT'):
