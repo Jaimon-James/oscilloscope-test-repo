@@ -12,17 +12,14 @@ Key Features:
 - Configuration management via JSON
 """
 
-import sys
+
 import numpy as np
 import serial
 import serial.tools.list_ports
 import json
 import os
 import time
-import threading
-from typing import Dict, List, Optional, Any, Tuple
-from PyQt5.QtCore import QTimer, Qt, QObject, pyqtSignal
-from scipy.signal.windows import hann
+from PyQt5.QtCore import QTimer, QObject, pyqtSignal
 
 
 class FileDataReader:
@@ -242,7 +239,6 @@ class OSCILOSCOPEV3_Backend(QObject):
             }
         
         # Data sources for each channel
-        self.channel_sources = {}  # Will hold FileDataReader or serial port objects
         self.serial_ports = {}     # Channel-specific serial ports
         self.file_readers = {}     # Channel-specific file readers
         self.leftover_bytes = {}   # Channel-specific leftover bytes for 16-bit data
@@ -304,7 +300,7 @@ class OSCILOSCOPEV3_Backend(QObject):
         
         # Port monitoring timer
         self.port_refresh_timer = QTimer(self)
-        self.port_refresh_timer.timeout.connect(self.check_com_ports)
+        
         self.port_refresh_timer.start(1000)  # Check every second
         
         # Load configuration
@@ -323,72 +319,17 @@ class OSCILOSCOPEV3_Backend(QObject):
         print(f"🔍 BACKEND: File readers after reload: {list(self.file_readers.keys())}")
         print(f"🔍 BACKEND: Serial ports after reload: {list(self.serial_ports.keys())}")
         
-    def auto_detect_oscilloscope_port(self, baudrate=115200, timeout=1):
-        """
-        Scan all COM ports and return the one that appears to be the oscilloscope.
-        You can enhance this by sending a specific command and checking the response.
-        """
-        ports = serial.tools.list_ports.comports()
-        for port in ports:
-            try:
-                with serial.Serial(port.device, baudrate=baudrate, timeout=timeout) as ser:
-                    # Optionally, send a command and check for a response
-                    # ser.write(b'*IDN?\n')
-                    # response = ser.readline()
-                    # if b'OSCILLOSCOPE' in response:
-                    #     return port.device
-                    # Or just check if the port opens and data is coming in
-                    return port.device
-            except (OSError, serial.SerialException):
-                continue
-        return None
-
+    
     def load_config(self):
         """Load configuration from connect_config.json (new format) or fallback to oscilloscope_config.json."""
         # Try new config format first
         new_config_file = os.path.join(os.getcwd(), "connect_config.json")
         old_config_file = os.path.join(os.getcwd(), "oscilloscope_config.json")
-        try:
-            if os.path.exists(new_config_file):
-                with open(new_config_file, 'r') as f:
-                    config = json.load(f)
-                print(f"Configuration loaded from {new_config_file}")
-                # Auto-detect COM port if not set or not available
-                for ch_key, ch_cfg in config.get('channels', {}).items():
-                    if ch_cfg.get('source_type') == 'COMPort':
-                        com_port = ch_cfg.get('com_port', '')
-                        available_ports = [p.device for p in serial.tools.list_ports.comports()]
-                        if not com_port or com_port not in available_ports:
-                            detected_port = self.auto_detect_oscilloscope_port()
-                            if detected_port:
-                                print(f"🔎 Auto-detected oscilloscope COM port: {detected_port}")
-                                ch_cfg['com_port'] = detected_port
-                            else:
-                                print("❌ Could not auto-detect oscilloscope COM port.")
-                self.apply_new_config_format(config)
-                return config
-            elif os.path.exists(old_config_file):
-                with open(old_config_file, 'r') as f:
-                    config = json.load(f)
-                print(f"Configuration loaded from {old_config_file}")
-                # Auto-detect COM port if not set or not available
-                com_port = config.get('com_port', '')
-                available_ports = [p.device for p in serial.tools.list_ports.comports()]
-                if not com_port or com_port not in available_ports:
-                    detected_port = self.auto_detect_oscilloscope_port()
-                    if detected_port:
-                        print(f"🔎 Auto-detected oscilloscope COM port: {detected_port}")
-                        config['com_port'] = detected_port
-                    else:
-                        print("❌ Could not auto-detect oscilloscope COM port.")
-                self.apply_old_config_format(config)
-                return config
-            else:
-                print("No configuration file found, using defaults")
-                self.apply_default_config()
-                return None
-        except Exception as e:
-            print(f"Error loading configuration: {e}")
+        if os.path.exists(new_config_file):
+            with open(new_config_file, 'r') as f:
+                config = json.load(f)
+            self.apply_new_config_format(config)
+        else:
             self.apply_default_config()
             return None
             
@@ -428,32 +369,7 @@ class OSCILOSCOPEV3_Backend(QObject):
         except Exception as e:
             print(f"Error applying new configuration format: {e}")
             
-    def apply_old_config_format(self, config):
-        """Apply old oscilloscope_config.json format."""
-        try:
-            # Set sampling rate
-            self.sampling_rate = int(config.get("sampling_rate", "9000"))
-            
-            # Set bit depth
-            self.bit_depth = config.get("bit_depth", "8-bit")
-            
-            # Set data format
-            self.data_format = config.get("data_format", "Offset Binary")
-            
-            # Set endianness
-            self.endianness = config.get("endianness", "Little Endian")
-            
-            # Try to connect to COM port if specified
-            com_port = config.get("com_port", "COM PORT NOT SELECTED")
-            self.configured_port = com_port
-            if com_port != "COM PORT NOT SELECTED":
-                self.connect_to_port(com_port)
-            else:
-                self.serial_port = None
-                
-            print("Old configuration format applied successfully")
-        except Exception as e:
-            print(f"Error applying old configuration format: {e}")
+    
             
     def apply_default_config(self):
         """Apply default configuration settings."""
@@ -619,60 +535,9 @@ class OSCILOSCOPEV3_Backend(QObject):
         except serial.SerialException as e:
             print(f"CH{channel_idx+1}: Error connecting to {port_name}: {e}")
             
-    def connect_to_port(self, port_name):
-        """Connect to the specified COM port."""
-        try:
-            if self.serial_port and self.serial_port.is_open:
-                self.serial_port.close()
+    
             
-            # Check if port is available
-            available_ports = [port.device for port in serial.tools.list_ports.comports()]
-            if port_name in available_ports:
-                self.serial_port = serial.Serial(port_name, baudrate=115200, timeout=0.1)
-                print(f"Connected to {port_name}")
-            else:
-                print(f"Port {port_name} not available")
-                self.serial_port = None
-        except serial.SerialException as e:
-            print(f"Error connecting to {port_name}: {e}")
-            self.serial_port = None
-            
-    def check_com_ports(self):
-        """Check for changes in available COM ports and maintain configured port connection."""
-        try:
-            # Get current list of ports
-            current_ports = set(port.device for port in serial.tools.list_ports.comports())
-            
-            # If ports have changed
-            if current_ports != self.current_ports:
-                # Check if our configured port is still available
-                if (self.configured_port and 
-                    self.configured_port != "COM PORT NOT SELECTED" and 
-                    self.configured_port in current_ports):
-                    
-                    # If configured port is available but we're not connected, try to connect
-                    if not (self.serial_port and self.serial_port.is_open):
-                        print(f"Configured port {self.configured_port} detected, attempting connection...")
-                        self.connect_to_port(self.configured_port)
-                        
-                elif (self.configured_port and 
-                      self.configured_port != "COM PORT NOT SELECTED" and 
-                      self.configured_port not in current_ports):
-                    
-                    # If configured port is no longer available and we were connected, close connection
-                    if self.serial_port and self.serial_port.is_open:
-                        try:
-                            self.serial_port.close()
-                        except:
-                            pass
-                        self.serial_port = None
-                        print(f"Lost connection to configured port {self.configured_port}")
-                
-                # Update stored ports
-                self.current_ports = current_ports
-        except Exception as e:
-            print(f"Error checking COM ports: {e}")
-            
+    
     def update_data(self):
         """Main data acquisition loop with multi-source support."""
         data_updated = False
@@ -1235,18 +1100,18 @@ class OSCILOSCOPEV3_Backend(QObject):
             self.serial_port.close()
     
    
-def pauseAcquisition(self):
-    """Pause incoming data filling."""
-    if hasattr(self, 'data_timer'):
-        self.data_timer.stop()
-    elif hasattr(self, 'acquisition_running'):
-        self.acquisition_running = False
-    print("⏸️ Backend acquisition paused.")
+    def pauseAcquisition(self):
+        """Pause incoming data filling."""
+        if hasattr(self, 'data_timer'):
+            self.timer.stop()
+        elif hasattr(self, 'acquisition_running'):
+            self.acquisition_running = False
+        print("⏸️ Backend acquisition paused.")
 
-def resumeAcquisition(self):
-    """Resume incoming data filling."""
-    if hasattr(self, 'data_timer'):
-        self.data_timer.start(100)  # or your original refresh interval
-    elif hasattr(self, 'acquisition_running'):
-        self.acquisition_running = True
-    print("▶️ Backend acquisition resumed.")
+    def resumeAcquisition(self):
+        """Resume incoming data filling."""
+        if hasattr(self, 'data_timer'):
+            self.timer.start(100)  # or your original refresh interval
+        elif hasattr(self, 'acquisition_running'):
+            self.acquisition_running = True
+        print("▶️ Backend acquisition resumed.")
