@@ -506,6 +506,21 @@ class DedicatedControlPanelThread(UltraPerformanceThread):
             frame_start_time = time.time()
             self.update_performance_stats()
     
+    def process_control_actions(self):
+        """Process control actions with immediate response"""
+        action = self.control_queue.get_nowait()
+        if not action:
+            return
+        
+        control_key = f"{action['type']}_{action['id']}"
+        
+        # Update control state
+        self.control_states[control_key] = action['value']
+        self.pending_updates[control_key] = action
+        
+        # Emit immediate update
+        self.controlUpdated.emit(action)
+
 
 class BackendProcessingPool(QObject):
     """4-worker thread pool for parallel backend processing"""
@@ -521,8 +536,10 @@ class BackendProcessingPool(QObject):
         self.sample_rate = sample_rate
         self.running = False
 
-       
-        self.active_tasks = AtomicCounter()
+        # Specialized queues for different operations
+        self.fft_queue = LockFreeQueue(maxsize=64)
+        self.measurement_queue = LockFreeQueue(maxsize=256)
+        self.signal_processing_queue = LockFreeQueue(maxsize=256)
         
     def run(self):
         self.running = True
@@ -560,6 +577,13 @@ class BackendProcessingPool(QObject):
         
         future = self.executor.submit(self._parallel_measurements, data)
         future.add_done_callback(lambda f: self._safe_emit(self.measurement_done, f))
+        return future
+
+    def submit_signal_processing_task(self, data, callback):
+        """Submit signal processing task"""
+        
+        future = self.executor.submit(self._parallel_signal_processing, data)
+        future.add_done_callback(lambda f: self._safe_emit(self.signal_processing_done, f))
         return future
  
     
@@ -967,6 +991,53 @@ class FFTProcessor:
         return top_freqs, top_magnitudes
 
 
+def apply_window(data, window="hann"):
+    """Apply window function to reduce spectral leakage"""
+    N = len(data)
+    if window == "hann":
+        w = np.hanning(N)
+    elif window == "hamming":
+        w = np.hamming(N)
+    elif window == "blackman":
+        w = np.blackman(N)
+    elif window == "rectangular":
+        w = np.ones(N)
+    else:
+        w = np.hanning(N)  # Default to Hann
+    return data * w
+
+def compute_fft(data, fs, window="hann"):
+    """Compute FFT with windowing"""
+    # Apply window
+    windowed = apply_window(data, window)
+    N = len(windowed)
+
+    # FFT
+    fft_vals = np.fft.rfft(windowed)   # only positive frequencies
+    freqs = np.fft.rfftfreq(N, 1/fs)   # frequency bins
+
+    return freqs, fft_vals
+
+def scale_fft(fft_vals, N, fs, scale="dB", ref=1.0, R=50):
+    """Scale FFT results"""
+    # Magnitude
+    mag = np.abs(fft_vals) / N  # normalize by number of points
+
+    if scale == "linear":
+        return mag
+    elif scale == "dB":
+        return 20 * np.log10(mag / ref + 1e-12)  # avoid log(0)
+    elif scale == "power":
+        power = (mag**2) / R  # assuming voltage input, ohm's law
+        return 10 * np.log10(power / 1e-3 + 1e-12)  # dBm
+    elif scale == "density":
+        # Power Spectral Density (normalize by bin width)
+        bin_width = fs / (2 * len(mag))
+        psd = (mag**2) / (R * bin_width)
+        return 10 * np.log10(psd + 1e-12)
+    else:
+        return 20 * np.log10(mag / ref + 1e-12)  # Default to dB
+
 
 # NEW FFT WINDOW CLASS - Sliding from left side
 
@@ -1307,8 +1378,31 @@ class FFTWindow(QWidget):
         if hasattr(self, 'fft_plot'):
             self.fft_plot.updateData(frequencies, magnitudes)
 
-    class FFTPlotWidget(QWidget):
-     """PyQtGraph-based widget for plotting FFT data with professional visualization"""
+    def mousePressEvent(self, event):
+        """Handle mouse press for window dragging and resizing"""
+        if event.button() == Qt.LeftButton:
+            self.drag_start_pos = event.globalPos()
+            self.drag_start_geometry = self.geometry()
+
+    def mouseMoveEvent(self, event):
+        """Handle mouse move for window dragging and resizing"""
+        if hasattr(self, 'drag_start_pos'):
+            delta = event.globalPos() - self.drag_start_pos
+
+            # Check if resizing (near right edge)
+            if event.x() > self.width() - 10:
+                # Resize width
+                new_width = max(self.min_width, min(self.max_width,
+                                                  self.drag_start_geometry.width() + delta.x()))
+                self.resize(new_width, self.height())
+            else:
+                # Move window
+                new_pos = self.drag_start_geometry.topLeft() + delta
+                self.move(new_pos)
+
+
+class FFTPlotWidget(QWidget):
+    """PyQtGraph-based widget for plotting FFT data with professional visualization"""
 
     def __init__(self):
         super().__init__()
@@ -1860,6 +1954,55 @@ class ResponsiveOscilloscopeDisplay(QWidget):
         for i in range(10):
             time_point = (i - 5) * 0.1  # -0.5s to +0.4s
             self.channel_waveforms[channel_idx].append((time_point, baseline_voltage))
+            
+    def updateSlowOperations(self):
+        """Handle slower background operations at lower frequency"""
+        # Update FFT data
+        if self.fft_enabled and len(self.waveform_data) > 10:
+            self.fft_worker.updateData(self.waveform_data, self.fft_window, self.fft_pts)
+    
+    def updateWaveform(self):
+        """Ultra-optimized waveform update with aggressive performance optimizations"""
+        current_time = time.time()
+        frame_start_time = current_time
+        
+        # Ultra-aggressive frame skipping
+        if self.frame_skip_count > 0:
+            self.frame_skip_count -= 1
+            return
+        
+        # Calculate elapsed time since last frame
+        elapsed = current_time - self.last_frame_time
+        
+        # Adaptive frame rate limiting based on performance
+        if elapsed < self.frame_time_target * 0.5:  # Much more aggressive timing
+            return
+        
+        # Dynamic sampling rate adjustment based on performance
+        self.adjustSamplingRate()
+        
+        # Ultra-fast time offset update
+        self.time_offset += 0.05 * (elapsed * self.target_fps)  # Reduced for smoothness
+        
+        # Only regenerate visible/enabled channels
+        self.generateVisibleChannelWaveforms()
+        
+        # Minimal dirty region marking
+        self.markMinimalDirtyRegion()
+        
+        # Trigger ultra-fast repaint
+        self.update()
+        
+        # Ultra-fast performance monitoring
+        frame_duration = (time.time() - frame_start_time) * 1000
+        self.frame_times.append(frame_duration)
+        self.avg_frame_time = sum(self.frame_times) / len(self.frame_times)
+        self.last_frame_time = current_time
+        
+        # Ultra-aggressive frame skipping based on performance
+        if frame_duration > self.cpu_load_threshold:
+            skip_factor = min(self.max_frame_skip, int(frame_duration / self.cpu_load_threshold) + 1)
+            self.frame_skip_count = skip_factor
     
     def adjustSamplingRate(self):
         """Dynamically adjust sampling rate based on performance"""
@@ -2531,8 +2674,35 @@ class ResponsiveOscilloscopeDisplay(QWidget):
         # Store FFT data as (frequency, magnitude) pairs
         self.fft_data = list(zip(freqs, magnitude_db))
     
-        def getFrequencyMeasurements(self):
-         """Get current frequency measurements for display"""
+    def applyWindow(self, data):
+        """Apply selected window function to data"""
+        data_array = np.array(data)
+        
+        if self.fft_window == "Hann":
+            window = np.hanning(len(data_array))
+        elif self.fft_window == "Hamm":
+            window = np.hamming(len(data_array))
+        elif self.fft_window == "BlackMan":
+            window = np.blackman(len(data_array))
+        elif self.fft_window == "Kaiser":
+            window = np.kaiser(len(data_array), beta=8.6)  # Standard Kaiser beta
+        else:  # No window
+            window = np.ones(len(data_array))
+            
+        return (data_array * window).tolist()
+    
+    def setFFTSettings(self, enabled, channel, window, pts, averaging):
+        """Update FFT settings from main window"""
+        self.fft_enabled = enabled
+        self.fft_channel = channel
+        self.fft_window = window
+        self.fft_pts = pts
+        self.fft_averaging = averaging
+        if enabled:
+            self.generateFFTData()
+            
+    def getFrequencyMeasurements(self):
+        """Get current frequency measurements for display"""
         if hasattr(self, 'dominant_frequency') and hasattr(self, 'formatted_frequency'):
             period = 1.0 / self.dominant_frequency if self.dominant_frequency > 0 else 0.0
             return {
@@ -2650,10 +2820,10 @@ class ResponsiveOscilloscopeDisplay(QWidget):
             self.cursor_measurements['y'][channel_idx] = y_position * self.voltage_div[channel_idx]
             self.update()
     
-    def setCursorVisibility(self, channel, cursor_type, visible):
+    def setCursorVisibility(self, channel_idx, cursor_type, visible):
         """Set cursor visibility for specific channel and type ('x' or 'y')"""
-        if 0 <= channel < 4 and cursor_type in ['x', 'y']:
-            self.cursor_visible[cursor_type][channel] = visible
+        if 0 <= channel_idx < 4 and cursor_type in ['x', 'y']:
+            self.cursor_visible[cursor_type][channel_idx] = visible
             self.update()
     
     def resetCursors(self):
@@ -2943,9 +3113,133 @@ class ResponsiveOscilloscopeDisplay(QWidget):
         self.dirty_regions.clear()
         self.is_fully_dirty = False
     
+    def drawUltraFastFullDisplay(self, painter, update_rect):
+        """Ultra-fast full display rendering with aggressive optimizations"""
+        # Only render waveforms in visible area
+        self.drawUltraFastWaveforms(painter, self.rect(), update_rect)
     
+    def drawUltraFastSplitDisplay(self, painter, update_rect):
+        """Ultra-fast split display for FFT mode"""
+        fft_height = int(self.height() * 0.4)
+        
+        # Only draw sections that intersect with update region
+        if update_rect.top() < fft_height:
+            # FFT section needs update
+            fft_rect = QRect(0, 0, self.width(), fft_height)
+            if fft_rect.intersects(update_rect):
+                self.drawUltraFastFFT(painter, fft_rect)
+        
+        if update_rect.bottom() > fft_height:
+            # Waveform section needs update
+            scope_rect = QRect(0, fft_height, self.width(), self.height() - fft_height)
+            if scope_rect.intersects(update_rect):
+                self.drawUltraFastWaveforms(painter, scope_rect, update_rect)
     
-
+    def drawUltraFastWaveforms(self, painter, scope_rect, _):
+        """ULTIMATE optimized waveform rendering with memory-mapped operations"""
+        # Ultimate performance: Check if widget is actually visible
+        current_time = time.time()
+        if current_time - self.last_visible_check > 0.1:  # Check every 100ms
+            self.widget_visible = self.isVisible() and not self.visibleRegion().isEmpty()
+            self.last_visible_check = current_time
+        
+        if not self.widget_visible:
+            return  # Skip rendering if not visible
+        
+        painter.save()
+        painter.setClipRect(scope_rect)
+        painter.translate(scope_rect.x(), scope_rect.y())
+        
+        # Ultimate performance: Pre-calculate constants
+        visible_width = scope_rect.width()
+        visible_height = scope_rect.height()
+        center_y = visible_height // 2
+        
+        # FIXED: Use proper scaling for actual data range
+        scale_x = visible_width / 0.01  # Map 0.01 second range to full width
+        scale_y = visible_height / 8.0  # Map reasonable voltage range to full height
+        
+        print(f"🔧 ULTRA-FAST SCALING: visible_width={visible_width}, scale_x={scale_x:.1f}")
+        
+        # Draw only enabled channels with ultimate optimization
+        for channel_idx in range(4):
+            if not self.channel_enabled[channel_idx]:
+                continue
+                
+            if len(self.channel_waveforms[channel_idx]) < 2:
+                continue
+                
+            # Get pre-calculated data arrays (zero-copy operation)
+            x_data, y_data = self.channel_waveforms[channel_idx].get_data_fast()
+            
+            # CRITICAL OPTIMIZATION: Ultra-aggressive Level-of-Detail (LOD) system
+            # Dynamically adjust quality based on performance and zoom
+            zoom_factor = max(1.0, visible_width / 800.0)  # Base reference width
+            performance_factor = min(self.avg_frame_time * 60, 2.0)  # Performance scaling
+            
+            # Calculate optimal point count based on multiple factors
+            base_points = 50  # Reduced minimum for better performance
+            max_points = min(100, int(visible_width / 4))  # Further optimized screen-density
+            
+            # Performance-based adjustment
+            if performance_factor > 1.5:  # If we're running slow
+                target_points = base_points  # Use minimum points
+            else:
+                target_points = max(base_points, min(max_points, visible_width // 4))
+            
+            step = max(1, len(x_data) // target_points)
+            if step > 1:
+                x_data = x_data[::step]
+                y_data = y_data[::step]
+            
+            if len(x_data) < 2:
+                continue
+            
+            # ULTIMATE optimization: Vectorized coordinate transformation with proper centering
+            screen_coords = self.screen_coords_cache[channel_idx][:len(x_data)]
+            
+            # FIXED: Center X coordinates and map data range to screen width
+            x_center = (x_data.min() + x_data.max()) / 2
+            x_centered = x_data - x_center  # Center around 0
+            screen_coords[:, 0] = (x_centered * scale_x) + (visible_width / 2)  # Map to screen center
+            
+            # FIXED: Center Y coordinates properly
+            screen_coords[:, 1] = center_y - (y_data * scale_y)
+            
+            # ULTIMATE viewport culling with numpy operations
+            x_coords = screen_coords[:, 0]
+            visible_mask = (x_coords >= -self.viewport_margin) & (x_coords <= visible_width + self.viewport_margin)
+            
+            if not np.any(visible_mask):
+                continue
+                
+            visible_coords = screen_coords[visible_mask]
+            
+            if len(visible_coords) < 2:
+                continue
+            
+            # CRITICAL OPTIMIZATION: Aggressive point decimation for drawPolyline performance
+            # Reduce points by up to 95% while preserving visual quality
+            max_points = min(100, len(visible_coords))  # Never more than 100 points per channel
+            if len(visible_coords) > max_points:
+                # Smart decimation - keep more points where signal changes rapidly
+                step = len(visible_coords) // max_points
+                visible_coords = visible_coords[::step]
+            
+            # ULTIMATE optimization: Reuse polygon objects
+            polygon = self.polygon_cache[channel_idx]
+            polygon.clear()
+            
+            # Ultra-fast polygon construction with reduced points
+            for coord in visible_coords:
+                polygon.append(QPointF(float(coord[0]), float(coord[1])))
+            
+            # ULTIMATE rendering: Single-pass draw with optimized pen
+            painter.setPen(resource_pool.getNeonPens(channel_idx)[2])  # Core pen only for max speed
+            painter.drawPolyline(polygon)
+        
+        painter.restore()
+    
     def drawUltraFastFFT(self, painter, fft_rect):
         """Ultra-fast FFT rendering with minimal processing"""
         if not self.fft_data or len(self.fft_data) < 2:

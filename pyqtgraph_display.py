@@ -1067,7 +1067,10 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         for cursor_name, cursor in self.cursors.items():
             cursor.sigPositionChanged.connect(lambda: self.onCursorMoved(cursor_name))
     
-    
+    def setupControlButtons(self, layout):
+        """Legacy method - control buttons replaced by triangle control panel"""
+        # This method is now obsolete as controls are handled by TriangleControlPanel
+        pass
     
     def updateViewRange(self):
         """Update the view range based on time and voltage divisions with safety limits"""
@@ -1259,9 +1262,144 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             # Always reset the update flag
             self.axis_update_in_progress = False
     
+    def onViewRangeChanged(self):
+        """Legacy method - kept for compatibility but not used"""
+        pass
     
+    def onYRangeChanged(self):
+        """Handle Y-axis range changes specifically for voltage axis updates"""
+        try:
+            # Throttle Y-axis updates to prevent excessive updates during rapid zoom/pan
+            current_time = time.time() * 1000  # Convert to milliseconds
+            if current_time - self.last_axis_update_time < self.axis_update_throttle_ms:
+                return
+            
+            # Get current Y-axis range
+            view_range = self.plot_widget.getPlotItem().getViewBox().viewRange()
+            y_range = view_range[1]  # (y_min, y_max)
+            y_span = y_range[1] - y_range[0]
+            
+            # Update Y-axis tick spacing and labels
+            self.updateYAxisFromRange(y_span, y_range)
+            
+            # Update throttling timestamp
+            self.last_axis_update_time = current_time
+            
+            print(f"📊 Y-RANGE CHANGED: Y span={y_span:.6f}V, range=[{y_range[0]:.3f}, {y_range[1]:.3f}]V - labels updated")
+            
+        except Exception as e:
+            print(f"⚠️ Y-RANGE CHANGE ERROR: {e}")
     
-   
+    def updateYAxisFromRange(self, y_span, y_range):
+        """Update Y-axis labels and tick spacing based on actual Y range"""
+        try:
+            left_axis = self.plot_widget.getAxis('left')
+            
+            # Determine appropriate voltage unit based on Y range span
+            if y_span >= 1.0:
+                voltage_unit = 'V'
+            elif y_span >= 0.001:
+                voltage_unit = 'mV'
+            elif y_span >= 0.000001:
+                voltage_unit = 'μV'
+            else:
+                voltage_unit = 'nV'
+            
+            # Update voltage axis label with enhanced styling
+            self.plot_widget.setLabel('left', 'Voltage', units=voltage_unit,
+                                     **{'font-size': f'{dpi_manager.scale_font_size(12)}pt',
+                                        'font-family': FONTS.get('bold', 'Arial'),
+                                        'color': '#FFFFFF'})
+            
+            # Calculate appropriate tick spacing based on Y range span
+            # For voltage: aim for ~8 major ticks across the range (oscilloscope style)
+            voltage_major_tick = y_span / 8.0  # 8 divisions like oscilloscope
+            voltage_minor_tick = voltage_major_tick / 5.0  # 5 minor ticks per major
+            
+            # Apply safety limits to prevent extreme tick spacing
+            voltage_major_tick = max(1e-9, min(voltage_major_tick, 1000.0))
+            voltage_minor_tick = max(1e-10, min(voltage_minor_tick, 100.0))
+            
+            # Set tick spacing
+            left_axis.setTickSpacing(major=voltage_major_tick, minor=voltage_minor_tick)
+            
+            # CRITICAL FIX: Force the axis to update its range to match the current view
+            # This ensures the tick values are properly aligned with the current view range
+            left_axis.setRange(y_range[0], y_range[1])
+            
+            print(f"📊 Y-AXIS: Voltage major={voltage_major_tick:.2e}, minor={voltage_minor_tick:.2e}, unit={voltage_unit}")
+            print(f"📊 Y-AXIS: Range set to [{y_range[0]:.3f}, {y_range[1]:.3f}]")
+            
+        except Exception as e:
+            print(f"⚠️ Y-AXIS UPDATE ERROR: {e}")
+    
+    def onXRangeChanged(self):
+        """Handle X-axis range changes specifically for time axis updates"""
+        try:
+            # Throttle X-axis updates to prevent excessive updates during rapid zoom/pan
+            current_time = time.time() * 1000  # Convert to milliseconds
+            if current_time - self.last_axis_update_time < self.axis_update_throttle_ms:
+                return
+            
+            # Get current X-axis range
+            view_range = self.plot_widget.getPlotItem().getViewBox().viewRange()
+            x_range = view_range[0]  # (x_min, x_max)
+            x_span = x_range[1] - x_range[0]
+            
+            # Update X-axis tick spacing and labels
+            self.updateXAxisFromRange(x_span, x_range)
+            
+            # Update throttling timestamp
+            self.last_axis_update_time = current_time
+            
+            print(f"📊 X-RANGE CHANGED: X span={x_span:.6f}s, range=[{x_range[0]:.3f}, {x_range[1]:.3f}]s - labels updated")
+            
+        except Exception as e:
+            print(f"⚠️ X-RANGE CHANGE ERROR: {e}")
+    
+    def updateXAxisFromRange(self, x_span, x_range):
+        """Update X-axis labels and tick spacing based on actual X range"""
+        try:
+            bottom_axis = self.plot_widget.getAxis('bottom')
+            
+            # Determine appropriate time unit based on X range span
+            if x_span >= 1.0:
+                time_unit = 's'
+            elif x_span >= 0.001:
+                time_unit = 'ms'
+            elif x_span >= 0.000001:
+                time_unit = 'μs'
+            else:
+                time_unit = 'ns'
+            
+            # Update time axis label with enhanced styling
+            self.plot_widget.setLabel('bottom', 'Time', units=time_unit,
+                                     **{'font-size': f'{dpi_manager.scale_font_size(12)}pt',
+                                        'font-family': FONTS.get('bold', 'Arial'),
+                                        'color': '#FFFFFF'})
+            
+            # Calculate appropriate tick spacing based on X range span
+            # For time: aim for ~8 major ticks across the range (oscilloscope style)
+            time_major_tick = x_span / 8.0  # 8 divisions like oscilloscope
+            time_minor_tick = time_major_tick / 5.0  # 5 minor ticks per major
+            
+            # Apply safety limits to prevent extreme tick spacing
+            time_major_tick = max(1e-9, min(time_major_tick, 1000.0))
+            time_minor_tick = max(1e-10, min(time_minor_tick, 100.0))
+            
+            # Set tick spacing
+            bottom_axis.setTickSpacing(major=time_major_tick, minor=time_minor_tick)
+            
+            # CRITICAL FIX: Force the axis to update its range to match the current view
+            # This ensures the tick values are properly aligned with the current view range
+            bottom_axis.setRange(x_range[0], x_range[1])
+            
+            print(f"📊 X-AXIS: Time major={time_major_tick:.2e}, minor={time_minor_tick:.2e}, unit={time_unit}")
+            print(f"📊 X-AXIS: Range set to [{x_range[0]:.3f}, {x_range[1]:.3f}]")
+            
+        except Exception as e:
+            print(f"⚠️ X-AXIS UPDATE ERROR: {e}")
+    
     def updateAxisLabelsFromRangeSafe(self, x_span, y_span, x_range, y_range):
         """CRASH-PREVENTION: Safe axis label update with comprehensive error handling"""
         try:
@@ -1350,7 +1488,9 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             import traceback
             traceback.print_exc()
     
-    
+    def updateAxisLabelsFromRange(self, x_span, y_span):
+        """Legacy method - kept for compatibility but not used"""
+        pass
     
     def getZoomLevelInfo(self, x_span, y_span):
         """Get descriptive information about the current zoom level"""
@@ -2123,8 +2263,16 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         if self.fft_enabled and hasattr(self, 'fft_panel'):
             self.fft_panel.updateFFTData(self.fft_data)
     
+    def toggleFFT(self):
+        """Toggle FFT analysis display (legacy method for compatibility)"""
+        # FFT toggling is now handled by triangle control panel
+        # This method is kept for compatibility but functionality moved to _onTriangleFFTToggled
+        pass
     
-    
+    def toggleCursors(self):
+        """Toggle cursor visibility (legacy method for compatibility)"""
+        # This method is now handled by the triangle control panel
+        pass
     
     def setCursorVisibility(self, visible):
         """Set cursor visibility for all cursors"""
@@ -2313,9 +2461,13 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             super().keyPressEvent(event)
     
     # Compatibility methods for main.py integration
+    def setCursorX(self, channel, position):
+        """Set X cursor position for compatibility"""
+        pass  # PyQtGraph cursors are handled differently
     
-    
-    
+    def setCursorY(self, channel, position):
+        """Set Y cursor position for compatibility"""
+        pass  # PyQtGraph cursors are handled differently
     
     def setChannelXPosition(self, channel, position):
         """Set channel X position (in divisions)"""
@@ -2327,16 +2479,26 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         if 0 <= channel < 4:
             self.setChannelPosition(channel, position)
     
-    
+    def generateChannelWaveforms(self):
+        """Generate channel waveforms for compatibility"""
+        # This is handled automatically by the data update timer
+        pass
     
     @property
     def timer(self):
         """Provide timer access for compatibility"""
         return self.data_timer
     
+    @property
+    def frequency(self):
+        """Get frequency for compatibility"""
+        return 2.0  # Default frequency
     
-    
-    
+    @frequency.setter
+    def frequency(self, value):
+        """Set frequency for compatibility"""
+        # In PyQtGraph version, frequency is handled by data source
+        pass
     
     def setFFTSettings(self, enabled, channel, window, pts, averaging):
         """Update FFT settings from main window for compatibility"""
@@ -2516,99 +2678,58 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
         self.fft_enabled = False
     
 
-    def calculateAndDisplayFFT(self, data=None, time_data=None, window="hann", channel_idx=0, dry_run=False):
+    def calculateAndDisplayFFT(self, data=None, time_data=None, window="hann", channel_idx=0):
         """Calculate FFT using the new implementation and display results with actual sampling rate
         Args:
-            ... [unchanged]
-            dry_run: If True, validate without computing/displaying FFT (for testing)
+            data: Voltage data array (if None, will get from channel curve)
+            time_data: Time data array (used to calculate actual sampling rate)
+            window: Window function for FFT (default: "hann")
+            channel_idx: Channel index (0-3)
         """
         try:
-            # NEW: Define fs hierarchy with confidence tracking
-            fs_sources = []  # List of (fs_value, source_desc, confidence) tuples
-            fs = None
-            provided_time_data = time_data
+            # Get actual sampling rate from backend or time data
+            sampling_rate = None
+            provided_time_data = time_data  # Store provided time_data
             
-            # Priority 1: Provided time_data (highest confidence for live data)
+            # CRITICAL: Calculate sampling rate from provided time_data first (for live updates)
             if provided_time_data is not None and len(provided_time_data) > 1:
                 time_array = np.array(provided_time_data)
-                dts = np.diff(time_array)  # NEW: Check all deltas for uniformity
-                dt_mean = np.mean(dts)
-                dt_std = np.std(dts)
-                if dt_mean > 0 and dt_std / dt_mean < 0.01:  # NEW: Uniformity threshold (1% variance)
-                    fs_cand = 1.0 / dt_mean
-                    fs_sources.append((fs_cand, "provided_time_data", 1.0))  # High confidence
-                    print(f"🔍 FFT [INFO]: fs={fs_cand:.1f}Hz from provided time_data (uniform: std/mean={dt_std/dt_mean:.3f})")
-                else:
-                    print(f"⚠️ FFT [WARN]: Non-uniform sampling in provided_time_data (std/mean={dt_std/dt_mean:.3f}); skipping")
+                dt = time_array[1] - time_array[0] if len(time_array) > 1 else None
+                if dt and dt > 0:
+                    sampling_rate = 1.0 / dt
+                    print(f"🔍 FFT: Calculated sampling rate from provided time data: {sampling_rate:.1f}Hz")
             
-            # Priority 2: Backend data_source_manager (medium-high confidence)
-            if not fs and hasattr(self, 'data_source_manager') and self.data_source_manager:
+            # CRITICAL: Get actual sampling rate from backend data source (if time_data not provided)
+            if sampling_rate is None and hasattr(self, 'data_source_manager') and self.data_source_manager:
                 try:
                     display_data = self.data_source_manager.get_display_data()
-                    if 'channels' in display_data and channel_idx in display_data['channels']:
-                        channel_data = display_data['channels'][channel_idx]
-                        time_data_backend = channel_data.get('time_data', [])
-                        if time_data_backend and len(time_data_backend) > 1:
-                            time_array = np.array(time_data_backend)
-                            dts = np.diff(time_array)
-                            dt_mean = np.mean(dts)
-                            dt_std = np.std(dts)
-                            if dt_mean > 0 and dt_std / dt_mean < 0.01:
-                                fs_cand = 1.0 / dt_mean
-                                fs_sources.append((fs_cand, "backend_time_data", 0.9))
-                                print(f"🔍 FFT [INFO]: fs={fs_cand:.1f}Hz from backend (uniform: std/mean={dt_std/dt_mean:.3f})")
-                            else:
-                                print(f"⚠️ FFT [WARN]: Non-uniform backend time_data; skipping")
-                        
-                        # Fallback within backend: channel config (lower confidence)
-                        if not fs:
-                            if hasattr(self.data_source_manager, 'channel_configs'):
-                                channel_config = self.data_source_manager.channel_configs.get(channel_idx, {})
-                                fs_config = channel_config.get('sampling_rate', None)
-                                if fs_config and fs_config > 0:
-                                    fs_sources.append((fs_config, "backend_config", 0.7))
-                                    print(f"🔍 FFT [INFO]: fs={fs_config}Hz from backend config")
+                    if 'channels' in display_data:
+                        channels_data = display_data['channels']
+                        if channel_idx in channels_data:
+                            channel_data = channels_data[channel_idx]
+                            # Get time data to calculate actual sampling rate
+                            time_data = channel_data.get('time_data', [])
+                            voltage_data = channel_data.get('voltage_data', [])
+                            
+                            # Calculate sampling rate from time data (same method as frequency measurement)
+                            if time_data and len(time_data) > 1:
+                                time_array = np.array(time_data)
+                                dt = time_array[1] - time_array[0] if len(time_array) > 1 else None
+                                if dt and dt > 0:
+                                    sampling_rate = 1.0 / dt
+                                    print(f"🔍 FFT: Calculated sampling rate from backend time data: {sampling_rate:.1f}Hz")
+                            
+                            # Fallback: Get sampling rate from channel config
+                            if sampling_rate is None:
+                                if hasattr(self.data_source_manager, 'channel_configs'):
+                                    channel_config = self.data_source_manager.channel_configs.get(channel_idx, {})
+                                    sampling_rate = channel_config.get('sampling_rate', None)
+                                    if sampling_rate:
+                                        print(f"🔍 FFT: Using sampling rate from channel config: {sampling_rate}Hz")
                 except Exception as e:
-                    print(f"⚠️ FFT [WARN]: Backend access failed: {e}")
+                    print(f"⚠️ FFT: Error getting sampling rate from backend: {e}")
             
-            # Priority 3: Curve data (medium confidence for static plots)
-            if not fs and data is None:  # Only if fetching from curve
-                if (hasattr(self, 'channel_curves') and
-                    len(self.channel_curves) > channel_idx and
-                    self.channel_curves[channel_idx] is not None):
-                    
-                    curve_data = self.channel_curves[channel_idx].getData()
-                    if curve_data[0] is not None and len(curve_data[0]) > 1:
-                        time_array = np.array(curve_data[0])
-                        dts = np.diff(time_array)
-                        dt_mean = np.mean(dts)
-                        dt_std = np.std(dts)
-                        if dt_mean > 0 and dt_std / dt_mean < 0.01:
-                            fs_cand = 1.0 / dt_mean
-                            fs_sources.append((fs_cand, "curve_time_data", 0.8))
-                            print(f"🔍 FFT [INFO]: fs={fs_cand:.1f}Hz from curve (uniform: std/mean={dt_std/dt_mean:.3f})")
-                        else:
-                            print(f"⚠️ FFT [WARN]: Non-uniform curve time_data; skipping")
-            
-            # Select best fs: Highest confidence, validated >0
-            if fs_sources:
-                fs_sources.sort(key=lambda x: x[2], reverse=True)  # NEW: Sort by confidence
-                fs = fs_sources[0][0]  # Take highest
-                source_desc = fs_sources[0][1]
-                conf = fs_sources[0][2]
-                if conf < 0.8:  # NEW: Warn for low confidence
-                    print(f"⚠️ FFT [WARN]: Low-confidence fs={fs:.1f}Hz from {source_desc} (conf={conf}); verify hardware!")
-                    # NEW: Optional GUI alert (e.g., self.show_warning(f"FFT: Uncertain sampling rate ({fs:.1f}Hz)"))
-                print(f"🔍 FFT [INFO]: Selected fs={fs:.1f}Hz ({source_desc}, conf={conf})")
-            else:
-                # Emergency fallback: Default with strong warning
-                fs = 10000.0
-                print(f"❌ FFT [ERROR]: No valid fs source! Using emergency default {fs}Hz - FFT inaccurate! Check data pipeline.")
-                # NEW: Raise or abort if critical; here, proceed but flag
-                if not dry_run:
-                    raise ValueError("Critical: No valid sampling rate available")
-            
-            # Data fetching/validation (unchanged core, but add DC removal)
+            # If no data provided, get data from the specified channel curve
             if data is None:
                 if (hasattr(self, 'channel_curves') and
                     len(self.channel_curves) > channel_idx and
@@ -2636,26 +2757,34 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
                     print(f"🔍 FFT: CH{channel_idx+1} curve not available")
                     return
             else:
+                # Use provided data (already handled above with provided_time_data)
                 pass
 
+            # Convert data to numpy array
             if isinstance(data, list):
                 data = np.array(data)
 
             if len(data) < 4:
-                print("❌ FFT [ERROR]: Insufficient data")
+                print("🔍 FFT: Insufficient data for calculation (PyQtGraph)")
                 return
 
-            N = len(data)
-            print(f"🔍 FFT [INFO]: {N} samples, fs={fs:.1f}Hz, window={window}")
+            # CRITICAL: Use actual sampling rate or fallback to default
+            if sampling_rate is None or sampling_rate <= 0:
+                # Fallback: Try to get from backend manager if available
+                if hasattr(self, 'data_source_manager') and hasattr(self.data_source_manager, 'channel_configs'):
+                    channel_config = self.data_source_manager.channel_configs.get(channel_idx, {})
+                    sampling_rate = channel_config.get('sampling_rate', 10000.0)
+                    print(f"🔍 FFT: Using backend channel config sampling rate: {sampling_rate}Hz")
+                else:
+                    sampling_rate = 10000.0  # 10kHz default fallback
+                    print(f"⚠️ FFT: Using default sampling rate: {sampling_rate}Hz (actual rate not available)")
 
-            # NEW: Preprocess data - DC removal to avoid bias
-            data_mean = np.mean(data)
-            data -= data_mean  # Subtract mean (DC component)
-            if abs(data_mean) > 1e-6 * np.std(data):  # Significant DC?
-                print(f"🔍 FFT [INFO]: Removed DC offset {data_mean:.3f}")
+            fs = float(sampling_rate)  # Ensure it's a float
 
-            # Window mapping (unchanged)
-            # ... [existing window_type logic]
+            print(f"🔍 FFT: Calculating with {len(data)} samples, fs={fs:.1f}Hz, window={window} (PyQtGraph)")
+            print(f"🔍 FFT: Data range: {np.min(data):.3f} to {np.max(data):.3f}")
+
+            # Convert window name to window type
             window_type = 1  # Default to Hann
             window_name = window.lower() if isinstance(window, str) else "hann"
             if window_name == "rectangular":
@@ -2669,58 +2798,96 @@ class PyQtGraphOscilloscopeDisplay(QWidget):
             elif window_name == "kaiser":
                 window_type = 4
 
+            # Use FFTProcessor to compute FFT with windowing
+            from display import FFTProcessor
+            window_size = len(data)
+            freqs, magnitude = FFTProcessor.compute_fft(
+                data,
+                window_size=window_size,
+                window_type=window_type,
+                sample_rate=fs
+            )
 
-            # FFT computation with error handling
-            try:
-                from display import FFTProcessor
-                freqs, magnitude = FFTProcessor.compute_fft(
-                    data, window_size=N, window_type=window_type, sample_rate=fs
-                )
-                fft_mag = FFTProcessor.apply_scaling(magnitude, scaling_type=1)  # dB
-            except Exception as proc_e:
-                print(f"❌ FFT [ERROR]: FFTProcessor failed: {proc_e}")
-                # NEW: Local fallback - simple NumPy FFT if processor unavailable
-                import numpy.fft as fft_np
-                fft_result = fft_np.fft(data)
-                magnitude = np.abs(fft_result[:N//2 + 1]) * 2 / N  # Single-sided, normalized
-                freqs = np.linspace(0, fs/2, len(magnitude))
-                fft_mag = 20 * np.log10(magnitude + 1e-12)  # dB with epsilon to avoid -inf
-                print("🔍 FFT [INFO]: Used NumPy fallback FFT")
+            # Apply scaling (dB scale for display)
+            fft_mag = FFTProcessor.apply_scaling(magnitude, scaling_type=1)  # 1 = dB
 
-            # Display logic (enhanced auto-range)
-            if dry_run:
-                print("🔍 FFT [INFO]: Dry run complete - validation passed")
-                return  # NEW: For testing without side effects
+            print(f"🔍 FFT: Calculated {len(freqs)} frequency points (PyQtGraph)")
+            print(f"🔍 FFT: Frequency range: 0 to {freqs[-1]:.1f}Hz")
+            print(f"🔍 FFT: Magnitude range: {np.min(fft_mag):.1f} to {np.max(fft_mag):.1f} dB")
 
+            # Update integrated FFT plot as part of the oscilloscope display
             if hasattr(self, 'fft_curve') and hasattr(self, 'fft_plot_widget') and self.fft_plot_widget.isVisible():
+                # Update the integrated FFT curve
                 self.fft_curve.setData(freqs, fft_mag)
                 
-                # Enhanced auto-scaling with peak emphasis
-                if len(freqs) > 0:
+                # Auto-scale FFT plot to fit data and show peak clearly
+                if len(freqs) > 0 and len(fft_mag) > 0:
+                    # Set X range to show full frequency range
                     self.fft_plot_widget.setXRange(0, freqs[-1], padding=0.05)
                     
+                    # Find peak frequency for verification
                     peak_idx = np.argmax(fft_mag)
-                    peak_freq, peak_mag = freqs[peak_idx], fft_mag[peak_idx]
+                    peak_freq = freqs[peak_idx] if peak_idx < len(freqs) else 0
+                    peak_mag = fft_mag[peak_idx] if peak_idx < len(fft_mag) else 0
                     
-                    mag_min, mag_max = np.min(fft_mag), np.max(fft_mag)
-                    mag_range = mag_max - mag_min if mag_range > 0 else 20
-                    y_padding = 0.1 * mag_range
-                    self.fft_plot_widget.setYRange(mag_min - y_padding, mag_max + y_padding, padding=0.05)
+                    # Set Y range based on magnitude range to show peak clearly
+                    mag_min = np.min(fft_mag)
+                    mag_max = np.max(fft_mag)
+                    mag_range = mag_max - mag_min
+                    if mag_range > 0:
+                        # Add padding to show peak clearly
+                        self.fft_plot_widget.setYRange(mag_min - 0.1 * mag_range, mag_max + 0.1 * mag_range, padding=0.05)
+                    else:
+                        self.fft_plot_widget.setYRange(mag_min - 10, mag_max + 10, padding=0.05)
                     
-                    # NEW: Add peak marker if available (e.g., via PyQtGraph InfiniteLine)
-                    # self.peak_marker.setPos(peak_freq)  # Assume pre-initialized
-                    
-                    print(f"🔍 FFT [INFO]: Peak {peak_freq:.1f}Hz @ {peak_mag:.1f}dB; Range {mag_min:.1f}-{mag_max:.1f}dB")
-                print(f"🔍 FFT [SUCCESS]: Display updated (fs={fs:.1f}Hz)")
+                    print(f"🔍 FFT: Updated integrated plot - Peak at {peak_freq:.1f}Hz with magnitude {peak_mag:.1f}dB")
+                    print(f"🔍 FFT: Frequency range: 0-{freqs[-1]:.1f}Hz, Magnitude range: {mag_min:.1f} to {mag_max:.1f}dB")
+                else:
+                    print("🔍 FFT: No valid frequency data to display")
+                
+                print(f"🔍 FFT: Updated integrated plot with frequency range 0-{freqs[-1]:.1f}Hz using {fs:.1f}Hz sampling rate (PyQtGraph)")
+            else:
+                print("🔍 FFT: Integrated FFT plot widget not available or not visible")
 
-        except ValueError as ve:
-            print(f"❌ FFT [CRITICAL]: {ve}")
-            # NEW: User-facing alert
-            # self.show_error(f"FFT Failed: {ve}")
         except Exception as e:
-            print(f"❌ FFT [ERROR]: Unexpected: {e}")
+            print(f"🔍 FFT: Calculation error - {e} (PyQtGraph)")
             import traceback
             traceback.print_exc()
-    
 
-    
+    def toggleFFTWindow(self):
+        """Toggle FFT window visibility (keyboard shortcut F)"""
+        if not hasattr(self, 'fft_window_widget'):
+            from display import FFTWindow
+            self.fft_window_widget = FFTWindow(self)
+
+        if hasattr(self.fft_window_widget, 'is_visible') and self.fft_window_widget.is_visible:
+            self.fft_window_widget.hideWindow()
+        else:
+            self.fft_window_widget.showWindow()
+
+    def setFFTSettings(self, enabled, channel, window, pts, averaging):
+        """Set FFT settings for new implementation"""
+        self.fft_enabled = enabled
+        self.current_fft_window = window.lower() if window else "hann"
+
+        # Convert channel name to index
+        self.current_fft_channel = 0
+        if channel == "CH2":
+            self.current_fft_channel = 1
+        elif channel == "CH3":
+            self.current_fft_channel = 2
+        elif channel == "CH4":
+            self.current_fft_channel = 3
+
+        print(f"🔍 FFT: Settings updated - enabled={enabled}, channel={channel} (idx={self.current_fft_channel}), window={self.current_fft_window} (PyQtGraph)")
+
+        # If FFT is enabled, show window and trigger immediate calculation
+        if enabled:
+            # Show FFT window
+            self.showFFTWindow()
+
+            # Trigger FFT calculation with current channel data
+            self.calculateAndDisplayFFT(window=self.current_fft_window, channel_idx=self.current_fft_channel)
+        else:
+            # Hide FFT window when disabled
+            self.hideFFTWindow()
