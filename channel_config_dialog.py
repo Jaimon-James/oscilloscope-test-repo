@@ -75,20 +75,34 @@ class ConfigurationDialog(QDialog):
                 "color": ["#FF0000", "#00FF00", "#0000FF", "#FFFF00"][ch]
             }
         
-        # Load current configuration
-        self.load_current_config()
+        # Flag to prevent saving during initialization
+        self.initializing = True
         
-        # Setup UI
+        print("🔧 Initial default channel configs:")
+        for ch in range(4):
+            print(f"🔧 CH{ch+1} (default): {self.channel_configs[ch]}")
+        
+        # Setup UI first (before loading config)
+        print("🔧 Setting up UI...")
         self.setup_ui()
         
-        # Setup connections
+        # Setup connections (but block them during initial load)
+        print("🔧 Setting up connections...")
         self.setup_connections()
         
         # Apply styling
         self.apply_styling()
         
+        # Load current configuration
+        print("🔧 Loading current configuration...")
+        self.load_current_config()
+        
         # Update UI to show current channel
+        print("🔧 Updating channel display...")
         self.update_channel_display()
+        
+        # Mark initialization as complete
+        self.initializing = False
         
     def setup_ui(self):
         """Setup the dialog UI"""
@@ -262,8 +276,46 @@ class ConfigurationDialog(QDialog):
         
     def setup_connections(self):
         """Setup signal-slot connections"""
+        print("🔧 Setting up signal connections...")
         self.button_box.accepted.connect(self.accept)
         self.button_box.rejected.connect(self.reject)
+        
+        # Block signals during initial setup to prevent premature saves
+        self.source_selection.blockSignals(True)
+        self.com_port_selection.blockSignals(True)
+        self.samplerate_selection.blockSignals(True)
+        self.typeof_complement.blockSignals(True)
+        self.data_type_selection.blockSignals(True)
+        self.endian_selection.blockSignals(True)
+        
+        # Connect signal handlers
+        self.source_selection.currentTextChanged.connect(self.on_source_type_changed)
+        self.com_port_selection.currentTextChanged.connect(self.on_com_port_changed)
+        self.samplerate_selection.currentTextChanged.connect(self.on_sampling_rate_changed)
+        self.typeof_complement.currentTextChanged.connect(self.on_data_format_changed)
+        self.data_type_selection.currentTextChanged.connect(self.on_bit_depth_changed)
+        self.endian_selection.currentTextChanged.connect(self.on_endianness_changed)
+        
+        # Unload signals after initial setup
+        self.unblock_all_signals()
+    
+    def block_all_signals(self):
+        """Block all UI signal handlers to prevent unwanted saves during loading"""
+        self.source_selection.blockSignals(True)
+        self.com_port_selection.blockSignals(True)
+        self.samplerate_selection.blockSignals(True)
+        self.typeof_complement.blockSignals(True)
+        self.data_type_selection.blockSignals(True)
+        self.endian_selection.blockSignals(True)
+    
+    def unblock_all_signals(self):
+        """Unblock all UI signal handlers"""
+        self.source_selection.blockSignals(False)
+        self.com_port_selection.blockSignals(False)
+        self.samplerate_selection.blockSignals(False)
+        self.typeof_complement.blockSignals(False)
+        self.data_type_selection.blockSignals(False)
+        self.endian_selection.blockSignals(False)
         
     def populate_com_ports(self):
         """Populate COM port dropdown with available ports"""
@@ -281,16 +333,26 @@ class ConfigurationDialog(QDialog):
     def load_current_config(self):
         """Load current configuration from connect_config.json"""
         try:
+            print(f"🔧 Loading configuration from: {self.config_file_path}")
+            print(f"🔧 File exists: {os.path.exists(self.config_file_path)}")
+            
             if os.path.exists(self.config_file_path):
                 with open(self.config_file_path, 'r') as f:
                     config_data = json.load(f)
                 
+                print(f"🔧 Configuration data loaded: {config_data}")
+                
                 channels_config = config_data.get('channels', {})
+                print(f"🔧 Channels config: {channels_config}")
                 
                 for ch in range(4):
                     channel_key = f'channel_{ch}'
+                    print(f"🔧 Processing channel {ch} (key: {channel_key})")
+                    
                     if channel_key in channels_config:
                         channel_config = channels_config[channel_key]
+                        print(f"🔧 Found config for {channel_key}: {channel_config}")
+                        
                         self.channel_configs[ch].update({
                             "source_type": channel_config.get("source_type", "Unassigned"),
                             "com_port": channel_config.get("com_port", ""),
@@ -302,38 +364,48 @@ class ConfigurationDialog(QDialog):
                             "enabled": channel_config.get("enabled", False),
                             "color": channel_config.get("color", self.channel_configs[ch]["color"])
                         })
+                        print(f"🔧 Updated channel {ch}: {self.channel_configs[ch]}")
+                    else:
+                        print(f"🔧 No config found for {channel_key}, keeping defaults")
                 
                 print(f"✅ Configuration loaded from {self.config_file_path}")
+                
+                # Print final state of all channels
+                print("🔧 Final channel configurations:")
+                for ch in range(4):
+                    print(f"🔧 CH{ch+1}: {self.channel_configs[ch]}")
+                    
             else:
-                print(f"⚠️ Config file not found, using defaults")
+                print(f"⚠️ Config file not found at {self.config_file_path}, using defaults")
         except Exception as e:
             print(f"⚠️ Error loading config, using defaults: {e}")
+            import traceback
+            traceback.print_exc()
     
     def update_channel_display(self):
         """Update the configuration form to display the current channel's settings"""
         config = self.channel_configs[self.current_channel]
+        print(f"🔧 Updating display for CH{self.current_channel + 1}: {config}")
         
         # Block signals to prevent triggering save operations during UI update
-        self.source_selection.blockSignals(True)
-        self.com_port_selection.blockSignals(True)
-        self.samplerate_selection.blockSignals(True)
-        self.typeof_complement.blockSignals(True)
-        self.data_type_selection.blockSignals(True)
-        self.endian_selection.blockSignals(True)
+        self.block_all_signals()
         
         try:
             # Update source selection
             source_type = config.get("source_type", "Unassigned")
+            print(f"🔧 Setting source type: {source_type}")
             index = self.source_selection.findText(source_type)
             if index >= 0:
                 self.source_selection.setCurrentIndex(index)
             
             # Update file path
             file_path = config.get("file_path", "")
+            print(f"🔧 Setting file path: {file_path}")
             self.source_path.setText(file_path)
             
             # Update COM port
             com_port = config.get("com_port", "")
+            print(f"🔧 Setting COM port: {com_port}")
             if com_port:
                 # Try to find matching COM port in dropdown
                 found = False
@@ -353,35 +425,34 @@ class ConfigurationDialog(QDialog):
             
             # Update sample rate
             sampling_rate = str(config.get("sampling_rate", "9000"))
+            print(f"🔧 Setting sampling rate: {sampling_rate}")
             index = self.samplerate_selection.findText(sampling_rate)
             if index >= 0:
                 self.samplerate_selection.setCurrentIndex(index)
             
             # Update data format (type of complement)
             data_format = config.get("data_format", "Offset Binary")
+            print(f"🔧 Setting data format: {data_format}")
             index = self.typeof_complement.findText(data_format)
             if index >= 0:
                 self.typeof_complement.setCurrentIndex(index)
             
             # Update bit depth (data type)
             bit_depth = config.get("bit_depth", "int8")
+            print(f"🔧 Setting bit depth: {bit_depth}")
             index = self.data_type_selection.findText(bit_depth)
             if index >= 0:
                 self.data_type_selection.setCurrentIndex(index)
             
             # Update endianness
             endianness = config.get("endianness", "Little Endian")
+            print(f"🔧 Setting endianness: {endianness}")
             index = self.endian_selection.findText(endianness)
             if index >= 0:
                 self.endian_selection.setCurrentIndex(index)
         finally:
             # Unblock signals
-            self.source_selection.blockSignals(False)
-            self.com_port_selection.blockSignals(False)
-            self.samplerate_selection.blockSignals(False)
-            self.typeof_complement.blockSignals(False)
-            self.data_type_selection.blockSignals(False)
-            self.endian_selection.blockSignals(False)
+            self.unblock_all_signals()
     
     def on_channel_selected(self, channel_idx):
         """Handle channel button selection"""
@@ -419,33 +490,39 @@ class ConfigurationDialog(QDialog):
     def on_source_type_changed(self, text):
         """Handle source type change"""
         self.channel_configs[self.current_channel]["source_type"] = text
-        self.save_config_to_json()
+        if not hasattr(self, 'initializing') or not self.initializing:
+            self.save_config_to_json()
     
     def on_sampling_rate_changed(self, value):
         """Handle sampling rate change"""
         self.channel_configs[self.current_channel]["sampling_rate"] = value
-        self.save_config_to_json()
+        if not hasattr(self, 'initializing') or not self.initializing:
+            self.save_config_to_json()
     
     def on_data_format_changed(self, value):
         """Handle data format change"""
         self.channel_configs[self.current_channel]["data_format"] = value
-        self.save_config_to_json()
+        if not hasattr(self, 'initializing') or not self.initializing:
+            self.save_config_to_json()
     
     def on_bit_depth_changed(self, value):
         """Handle bit depth change"""
         self.channel_configs[self.current_channel]["bit_depth"] = value
-        self.save_config_to_json()
+        if not hasattr(self, 'initializing') or not self.initializing:
+            self.save_config_to_json()
     
     def on_endianness_changed(self, value):
         """Handle endianness change"""
         self.channel_configs[self.current_channel]["endianness"] = value
-        self.save_config_to_json()
+        if not hasattr(self, 'initializing') or not self.initializing:
+            self.save_config_to_json()
     
     def on_com_port_changed(self, text):
         """Handle COM port change"""
         com_port = text.split(" - ")[0] if " - " in text else text
         self.channel_configs[self.current_channel]["com_port"] = com_port
-        self.save_config_to_json()
+        if not hasattr(self, 'initializing') or not self.initializing:
+            self.save_config_to_json()
     
     def browse_for_file(self):
         """Open file dialog to browse for .bin files"""

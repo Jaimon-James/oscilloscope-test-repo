@@ -322,6 +322,7 @@ class MainWindow(QMainWindow):
         self.channel_data = [[] for _ in range(4)]  # 4 channels
         self.channel_enabled = [False, False, False, False]  # All channels disabled until assigned
         self.channel_voltage_div = [1.0, 1.0, 1.0, 1.0]  # V/div for each channel
+        self.channel_individual_voltage_range = [1, 1, 1, 1]  # Individual voltage range multipliers for each channel (0-4)
         
         # Time/Voltage division settings with range multipliers
         self.time_div_base = 1.0  # Base time division value (ms)
@@ -431,6 +432,10 @@ class MainWindow(QMainWindow):
         self.setup_new_ui()
         self.connect_controls_to_backend()
         self.initialize_discrete_voltage_system()
+        
+        # Initialize individual channel voltage displays
+        self.initialize_individual_voltage_displays()
+        
         self.updateTerminalDisplay()
     
     def setupWindowIcon(self):
@@ -457,6 +462,10 @@ class MainWindow(QMainWindow):
                         print(f"⚠️ Failed to load icon {icon_file}: {e}")
         except Exception as e:
             print(f"❌ Window icon setup error: {e}") 
+        
+        # Create menu bar
+        self.create_menu_bar()
+        print("✅ Menu bar created successfully") 
 
 ##setupresponsivewindow 660-691
 
@@ -504,6 +513,20 @@ class MainWindow(QMainWindow):
         
         print("🔧 VOLTAGE: Initialized discrete voltage system")
     
+    def initialize_individual_voltage_displays(self):
+        """Initialize individual channel voltage display labels with default values"""
+        print("🔧 INITIALIZING: Individual channel voltage displays")
+        
+        for i in range(4):
+            voltage_display_name = f"CH{i+1}_Voltage_Display"
+            if hasattr(self, voltage_display_name):
+                # Set default voltage display (1.0V * 1x = 1.0V)
+                voltage_display = getattr(self, voltage_display_name)
+                voltage_display.setText("1.0V")
+                print(f"🔧 INITIALIZING: CH{i+1} voltage display set to 1.0V")
+        
+        print("✅ Individual channel voltage displays initialized")
+
     def setup_new_ui(self):
         """Setup the new UI layout while preserving backend functionality"""
         # Clear the existing central widget
@@ -1419,10 +1442,10 @@ class MainWindow(QMainWindow):
         self.channelHorizontalLayout.setSpacing(6)
         
         # Create individual channel panels
-        self.create_channel_panel("CH1", "CH1_X", "CH1_Y", "label_5", "label_6", "CH1: X", "CH1: Y", "CH1_Toggle_Button")
-        self.create_channel_panel("CH2", "CH2_X", "CH2_Y", "label_7", "label_8", "CH2: X", "CH2: Y", "CH2_Toggle_Button")
-        self.create_channel_panel("CH3", "CH3_X", "CH3_Y", "label_9", "label_10", "CH3: X", "CH3: Y", "CH3_Toggle_Button")
-        self.create_channel_panel("CH4", "CH4_X", "CH4_Y", "label_11", "label_12", "CH4: X", "CH4: Y", "CH4_Toggle_Button")
+        self.create_channel_panel("CH1", "CH1_Voltage", "CH1_Y", "label_5", "label_6", "CH1: V", "CH1: Y", "CH1_Toggle_Button")
+        self.create_channel_panel("CH2", "CH2_Voltage", "CH2_Y", "label_7", "label_8", "CH2: V", "CH2: Y", "CH2_Toggle_Button")
+        self.create_channel_panel("CH3", "CH3_Voltage", "CH3_Y", "label_9", "label_10", "CH3: V", "CH3: Y", "CH3_Toggle_Button")
+        self.create_channel_panel("CH4", "CH4_Voltage", "CH4_Y", "label_11", "label_12", "CH4: V", "CH4: Y", "CH4_Toggle_Button")
         
         self.channelHorizontalLayout.addWidget(self.Channel1XY)
         self.channelHorizontalLayout.addWidget(self.Channel2XY)
@@ -1448,7 +1471,7 @@ class MainWindow(QMainWindow):
         self.middleRightVerticalLayout.addWidget(self.Cursor_Toggle_Panel)
         
     def create_channel_panel(self, title, x_dial_name, y_dial_name, x_label_name, y_label_name, x_text, y_text, button_name):
-        """Create individual channel panel - matching existing channel button and X/Y position dial behavior"""
+        """Create individual channel panel with voltage division and Y position controls"""
         group_box = QGroupBox(title)
         group_box.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         # Make panel header white
@@ -1510,25 +1533,24 @@ class MainWindow(QMainWindow):
         setattr(self, button_name, button)
         layout.addWidget(button, 0, 0, 1, 2)
         
-        # X and Y position dials - matching existing X/Y position dial behavior
-        # X position dial (infinite rotation for continuous movement)
+        # Individual Voltage Division dial (infinite rotation for fine voltage adjustment)
         channel_idx = int(title.replace("CH", "")) - 1  # Extract channel index (0-3)
-        x_dial = InfiniteRotationDial(size=60, channel_idx=channel_idx, axis='x')
-        x_dial.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
-        x_dial.setMaximumSize(60, 60)  # Limit maximum size for channel dials
-        setattr(self, x_dial_name, x_dial)
+        voltage_dial = InfiniteRotationDial(size=60, channel_idx=channel_idx, axis='voltage')
+        voltage_dial.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        voltage_dial.setMaximumSize(60, 60)  # Limit maximum size for channel dials
+        setattr(self, x_dial_name, voltage_dial)  # Keep x_dial_name for compatibility but it's now voltage dial
         
-        # Y position dial (infinite rotation for continuous movement)
+        # Y position dial (infinite rotation for vertical movement)
         y_dial = InfiniteRotationDial(size=60, channel_idx=channel_idx, axis='y')
         y_dial.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         y_dial.setMaximumSize(60, 60)  # Limit maximum size for channel dials
         setattr(self, y_dial_name, y_dial)
         
-        # Labels with center alignment and white color - matching existing styling
-        x_label = QLabel(x_text)
-        x_label.setAlignment(Qt.AlignCenter)
-        x_label.setSizePolicy(QSizePolicy.MinimumExpanding, QSizePolicy.Fixed)
-        x_label.setStyleSheet("""
+        # Labels with center alignment and white color - updated for voltage division
+        voltage_label = QLabel(x_text.replace("X", "V"))  # Change "CH1: X" to "CH1: V"
+        voltage_label.setAlignment(Qt.AlignCenter)
+        voltage_label.setSizePolicy(QSizePolicy.MinimumExpanding, QSizePolicy.Fixed)
+        voltage_label.setStyleSheet("""
             QLabel {
                 color: rgba(240, 240, 240, 0.95);
                 font-family: 'Arial';
@@ -1540,7 +1562,7 @@ class MainWindow(QMainWindow):
                 margin: 0px;
             }
         """)
-        setattr(self, x_label_name, x_label)
+        setattr(self, x_label_name, voltage_label)
         
         y_label = QLabel(y_text)
         y_label.setAlignment(Qt.AlignCenter)
@@ -1559,11 +1581,49 @@ class MainWindow(QMainWindow):
         """)
         setattr(self, y_label_name, y_label)
         
-        # Center the X and Y dials horizontally within their columns
-        layout.addWidget(x_dial, 1, 0, Qt.AlignHCenter)
+        # Individual voltage range spinbox for each channel
+        voltage_range_spinbox = QSpinBox()
+        voltage_range_spinbox.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
+        voltage_range_spinbox.setRange(0, 4)  # Range multiplier (0-4 for 0.1x to 1000x)
+        voltage_range_spinbox.setValue(1)  # Default multiplier (1x)
+        voltage_range_spinbox.setSuffix("x")  # Add 'x' suffix to indicate multiplier
+        voltage_range_spinbox.setMinimumSize(35, 20)  # Compact size
+        voltage_range_spinbox.setMaximumSize(45, 25)  # Compact size
+        setattr(self, f"CH{channel_idx+1}_Voltage_Range", voltage_range_spinbox)
+        
+        # Voltage division display label for each channel
+        voltage_display_label = QLabel("1.0V")
+        voltage_display_label.setAlignment(Qt.AlignCenter)
+        voltage_display_label.setSizePolicy(QSizePolicy.MinimumExpanding, QSizePolicy.Fixed)
+        voltage_display_label.setStyleSheet("""
+            QLabel {
+                color: rgba(0, 255, 255, 0.9);
+                font-family: 'Courier New', monospace;
+                font-size: 9px;
+                font-weight: bold;
+                background: rgba(0, 20, 20, 0.8);
+                border: 1px solid rgba(0, 255, 255, 0.3);
+                border-radius: 3px;
+                padding: 1px;
+                margin: 0px;
+            }
+        """)
+        setattr(self, f"CH{channel_idx+1}_Voltage_Display", voltage_display_label)
+        
+        # Center the voltage and Y dials horizontally within their columns
+        layout.addWidget(voltage_dial, 1, 0, Qt.AlignHCenter)
         layout.addWidget(y_dial, 1, 1, Qt.AlignHCenter)
-        layout.addWidget(x_label, 2, 0)
+        layout.addWidget(voltage_label, 2, 0)
         layout.addWidget(y_label, 2, 1)
+        
+        # Add voltage range spinbox and display label below the dials
+        voltage_controls_layout = QHBoxLayout()
+        voltage_controls_layout.setSpacing(2)
+        voltage_controls_layout.addWidget(voltage_range_spinbox)
+        voltage_controls_layout.addWidget(voltage_display_label)
+        
+        # Add voltage controls layout spanning both columns
+        layout.addLayout(voltage_controls_layout, 3, 0, 1, 2, Qt.AlignHCenter)
         
         # Store the group box as an attribute
         setattr(self, f"Channel{title[-1]}XY", group_box)
@@ -2026,14 +2086,26 @@ class MainWindow(QMainWindow):
         self.actionLoad_Waveform = QAction("Load Waveform", self)
         self.actionConfiguration = QAction("Configuration", self)
         self.actionExit = QAction("Exit", self)
+        
+        # Connect File menu actions
+        self.actionLoad_Waveform.triggered.connect(self.onLoadWaveform)
+        self.actionConfiguration.triggered.connect(self.openConfigurationDialog)
+        self.actionExit.triggered.connect(self.close)
+        
         self.menuFile.addAction(self.actionLoad_Waveform)
         self.menuFile.addAction(self.actionConfiguration)
+        self.menuFile.addSeparator()
         self.menuFile.addAction(self.actionExit)
         
         # Edit menu
         self.menuEdit = self.menubar.addMenu("Edit")
         self.actionUndo = QAction("Undo", self)
         self.actionReset_Settings = QAction("Reset Settings", self)
+        
+        # Connect Edit menu actions
+        self.actionUndo.triggered.connect(self.undoLastAction)
+        self.actionReset_Settings.triggered.connect(self.defaultSettings)
+        
         self.menuEdit.addAction(self.actionUndo)
         self.menuEdit.addAction(self.actionReset_Settings)
         
@@ -2041,6 +2113,11 @@ class MainWindow(QMainWindow):
         self.menuView = self.menubar.addMenu("View")
         self.actionToggle_FFT_Panel = QAction("Toggle FFT Panel", self)
         self.actionToggle_Measurements = QAction("Toggle Measurements", self)
+        
+        # Connect View menu actions
+        self.actionToggle_FFT_Panel.triggered.connect(self.onToggleFFT)
+        self.actionToggle_Measurements.triggered.connect(self.onToggleMeasurements)
+        
         self.menuView.addAction(self.actionToggle_FFT_Panel)
         self.menuView.addAction(self.actionToggle_Measurements)
         
@@ -2048,13 +2125,52 @@ class MainWindow(QMainWindow):
         self.menuTools = self.menubar.addMenu("Tools")
         self.actionAuto_SetUp = QAction("Auto SetUp", self)
         self.actionClear_Display = QAction("Clear Display", self)
+        
+        # Connect Tools menu actions
+        self.actionAuto_SetUp.triggered.connect(self.autoSetup)
+        self.actionClear_Display.triggered.connect(self.clearDisplay)
+        
         self.menuTools.addAction(self.actionAuto_SetUp)
         self.menuTools.addAction(self.actionClear_Display)
         
         # Help menu
         self.menuHelp = self.menubar.addMenu("Help")
         self.actionAbout = QAction("About", self)
+        
+        # Connect Help menu actions
+        self.actionAbout.triggered.connect(self.onAbout)
+        
         self.menuHelp.addAction(self.actionAbout)
+
+    def onLoadWaveform(self):
+        """Handle Load Waveform menu action"""
+        print("📁 Load Waveform menu action triggered")
+        # TODO: Implement waveform loading functionality
+        pass
+    
+    def onToggleFFT(self):
+        """Handle Toggle FFT Panel menu action"""
+        print("📊 Toggle FFT Panel menu action triggered")
+        if hasattr(self, 'FFT_Toggle'):
+            # Toggle the FFT button state
+            self.FFT_Toggle.setChecked(not self.FFT_Toggle.isChecked())
+            self.onFFTToggle()
+    
+    def onToggleMeasurements(self):
+        """Handle Toggle Measurements menu action"""
+        print("🔍 Toggle Measurements menu action triggered")
+        if hasattr(self, 'Measure_Toggle_Button'):
+            # Toggle the Measure button state
+            self.Measure_Toggle_Button.setChecked(not self.Measure_Toggle_Button.isChecked())
+            self.toggleMeasure()
+    
+    def onAbout(self):
+        """Handle About menu action"""
+        print("ℹ️ About menu action triggered")
+        # TODO: Show about dialog
+        from about_dialog import AboutDialog
+        about_dialog = AboutDialog(self)
+        about_dialog.exec_()
 
     def synchronizedUpdate(self):
         """ANTI-FLICKERING: 30 FPS Master synchronized update for smooth plotting"""
@@ -2259,17 +2375,75 @@ class MainWindow(QMainWindow):
             self.control_config_shortcut = QShortcut(QKeySequence("C"), self)
             self.control_config_shortcut.activated.connect(self.Config_Toggle_Button.click)
     
-    def update_xpos(self, channel_idx, dial):
-        """Update X position for a channel using infinite dial"""
-        print(f"🔍 DEBUG: update_xpos called for CH{channel_idx+1}, accumulated_value={dial.get_accumulated_value()}")
+    def update_voltage_division(self, channel_idx, dial):
+        """Update individual channel voltage division using infinite dial"""
+        print(f"🔍 DEBUG: update_voltage_division called for CH{channel_idx+1}, accumulated_value={dial.get_accumulated_value()}")
+        
         if hasattr(self, 'scope_display') and self.scope_display:
-            # Get accumulated value and apply scaling (0.1 as specified)
-            position = dial.get_accumulated_value() * 0.1
-            self.scope_display.setChannelXPosition(channel_idx, position)
-            self.scope_display.update()
-            print(f"🔄 CH{channel_idx+1} X: Position updated to {position:.2f} divisions")
+            # Get the individual channel's voltage range multiplier
+            voltage_range_spinbox_name = f"CH{channel_idx+1}_Voltage_Range"
+            if hasattr(self, voltage_range_spinbox_name):
+                range_index = self.__dict__[voltage_range_spinbox_name].value()
+                range_multiplier = self.voltage_range_multipliers[range_index]
+            else:
+                # Fallback to global voltage range if individual doesn't exist
+                range_multiplier = self.voltage_range_multipliers[self.voltageDivisionSpinBox.value()]
+            
+            # Use the current universal voltage dial position as the base
+            # This ensures individual dials work within the same range as the universal dial
+            if hasattr(self, 'voltagadivisondial'):
+                # Get current position of universal voltage dial
+                universal_dial_value = self.voltagadivisondial.value()
+                
+                # Map to voltage step (same as universal dial)
+                step_index = int((universal_dial_value / 100.0) * (len(self.voltage_steps) - 1))
+                step_index = max(0, min(step_index, len(self.voltage_steps) - 1))
+                base_voltage_step = self.voltage_steps[step_index]
+                
+                # Use individual dial rotation for fine adjustment (±50% of base step)
+                normalized_rotation = (dial.get_accumulated_value() % 360) / 360.0
+                fine_adjustment = 0.5 + (normalized_rotation * 1.0)  # 0.5x to 1.5x adjustment
+                adjusted_step = base_voltage_step * fine_adjustment
+                
+                actual_voltage_div = adjusted_step * range_multiplier
+                
+                print(f"🔧 INDIVIDUAL VOLTAGE: CH{channel_idx+1} - Base step: {base_voltage_step:.3f}V, Fine adj: {fine_adjustment:.2f}x, Range: {range_multiplier}x = {actual_voltage_div:.3f}V")
+            else:
+                # Fallback: use global voltage division if universal dial doesn't exist
+                if hasattr(self, 'channel_voltage_div'):
+                    global_voltage_div = self.channel_voltage_div[0]  # Use CH1 as reference
+                    actual_voltage_div = global_voltage_div * range_multiplier
+                    print(f"🔧 INDIVIDUAL VOLTAGE: CH{channel_idx+1} - Using global voltage div: {global_voltage_div:.3f}V * {range_multiplier}x = {actual_voltage_div:.3f}V")
+                else:
+                    print(f"❌ ERROR: No voltage reference available for CH{channel_idx+1}")
+                    return
+            
+            # Update the individual channel's voltage division in the display
+            if hasattr(self.scope_display, 'setVoltageDiv'):
+                self.scope_display.setVoltageDiv(channel_idx, actual_voltage_div)
+                print(f"🔧 INDIVIDUAL VOLTAGE: CH{channel_idx+1} voltage division set to {actual_voltage_div:.6f}V")
+            else:
+                print(f"❌ ERROR: scope_display does not have setVoltageDiv method")
+                return
+            
+            # Update the voltage display label for this channel
+            voltage_display_name = f"CH{channel_idx+1}_Voltage_Display"
+            if hasattr(self, voltage_display_name):
+                # Format the voltage value for display
+                if actual_voltage_div >= 1000:
+                    display_text = f"{actual_voltage_div/1000:.1f}kV"
+                elif actual_voltage_div >= 1:
+                    display_text = f"{actual_voltage_div:.1f}V"
+                else:
+                    display_text = f"{actual_voltage_div*1000:.0f}mV"
+                
+                self.__dict__[voltage_display_name].setText(display_text)
+            
+            # Store the current voltage division for this channel
+            self.channel_voltage_div[channel_idx] = actual_voltage_div
+            
         else:
-            print(f"❌ ERROR: scope_display not available for CH{channel_idx+1} X")
+            print(f"⚠️ No scope display available to update voltage division for CH{channel_idx+1}")
 
     def update_ypos(self, channel_idx, dial):
         """Update Y position for a channel using infinite dial"""
@@ -2283,6 +2457,18 @@ class MainWindow(QMainWindow):
         else:
             print(f"❌ ERROR: scope_display not available for CH{channel_idx+1} Y")
 
+    def onIndividualVoltageRangeChanged(self, channel_idx, range_value):
+        """Handle individual channel voltage range multiplier change"""
+        print(f"🔧 INDIVIDUAL VOLTAGE: CH{channel_idx+1} range changed to {range_value}")
+        
+        # Get the current voltage step from the dial
+        voltage_dial_name = f"CH{channel_idx+1}_Voltage"
+        if hasattr(self, voltage_dial_name):
+            voltage_dial = getattr(self, voltage_dial_name)
+            self.update_voltage_division(channel_idx, voltage_dial)
+        
+        print(f"🔧 INDIVIDUAL VOLTAGE: CH{channel_idx+1} voltage division updated with range {range_value}")
+
     def connect_channel_controls(self):
         """Connect channel toggle buttons and controls - matching existing implementation"""
         # Connect channel toggle buttons - matching existing channel button behavior
@@ -2292,22 +2478,29 @@ class MainWindow(QMainWindow):
                 button = getattr(self, button_name)
                 button.toggled.connect(lambda checked, ch=i: self.onChannelToggleButtonChanged(ch, checked))
         
-        # Connect channel X/Y position dials - matching existing X/Y position dial behavior
+        # Connect channel voltage/Y position dials - voltage division and Y position controls
         for i in range(4):
-            x_dial_name = f"CH{i+1}_X"
+            voltage_dial_name = f"CH{i+1}_Voltage"
             y_dial_name = f"CH{i+1}_Y"
+            voltage_range_name = f"CH{i+1}_Voltage_Range"
             
-            if hasattr(self, x_dial_name):
-                x_dial = getattr(self, x_dial_name)
-                # Connect to new infinite dial system with proper closure
-                x_dial.valueChanged.connect(lambda value, ch=i, dial=x_dial: self.update_xpos(ch, dial))
-                print(f"🔗 Connected X dial for CH{i+1}")
+            if hasattr(self, voltage_dial_name):
+                voltage_dial = getattr(self, voltage_dial_name)
+                # Connect to new voltage division system
+                voltage_dial.valueChanged.connect(lambda value, ch=i, dial=voltage_dial: self.update_voltage_division(ch, dial))
+                print(f"🔗 Connected voltage dial for CH{i+1}")
             
             if hasattr(self, y_dial_name):
                 y_dial = getattr(self, y_dial_name)
-                # Connect to new infinite dial system with proper closure
+                # Connect to Y position system
                 y_dial.valueChanged.connect(lambda value, ch=i, dial=y_dial: self.update_ypos(ch, dial))
                 print(f"🔗 Connected Y dial for CH{i+1}")
+            
+            # Connect individual voltage range spinbox
+            if hasattr(self, voltage_range_name):
+                voltage_range_spinbox = getattr(self, voltage_range_name)
+                voltage_range_spinbox.valueChanged.connect(lambda value, ch=i: self.onIndividualVoltageRangeChanged(ch, value))
+                print(f"🔗 Connected voltage range spinbox for CH{i+1}")
     
     def connect_timebase_controls(self):
         """Connect timebase and voltage division controls"""
@@ -3933,9 +4126,12 @@ Duty:     50.0%
             print(f"⏱️ Timebase changed: {actual_time_div_ms:.1f}ms ({actual_time_div_seconds:.6f}s)")
     
     def onVoltageDivisionChanged(self, value=None):
-        """Handle voltage division changes"""
+        """Handle voltage division changes - synchronize individual dials with universal dial"""
         if hasattr(self, 'voltagadivisondial') and hasattr(self, 'voltageDivisionSpinBox'):
-            # Use the new discrete voltage system
+            # Update the universal voltage label
+            self.update_voltage_label()
+            
+            # Calculate the current universal voltage division for synchronization
             if hasattr(self, 'voltage_steps') and hasattr(self, 'voltage_range_multipliers'):
                 # Convert knob value (0-100) to discrete step index (0-9)
                 step_index = int((self.voltagadivisondial.value() / 100.0) * (len(self.voltage_steps) - 1))
@@ -3950,7 +4146,39 @@ Duty:     50.0%
                 range_multiplier = self.voltage_range_multipliers[range_index]
                 actual_voltage_div = voltage_step * range_multiplier
                 
-                print(f"🔧 VOLTAGE: Knob={self.voltagadivisondial.value()}, Step={voltage_step}V, Range={range_multiplier}x, Final={actual_voltage_div:.3f}V/div")
+                print(f"🔧 VOLTAGE: Universal dial changed - Knob={self.voltagadivisondial.value()}, Step={voltage_step}V, Range={range_multiplier}x, Final={actual_voltage_div:.3f}V/div")
+                
+                # Apply universal voltage division to all enabled channels
+                channels_updated = []
+                for ch in range(4):
+                    if (hasattr(self, 'scope_display') and
+                        hasattr(self.scope_display, 'channel_enabled') and
+                        ch < len(self.scope_display.channel_enabled) and
+                        self.scope_display.channel_enabled[ch]):
+                        
+                        # Update scope display voltage scale for Y-axis labels
+                        if hasattr(self, 'scope_display') and hasattr(self.scope_display, 'setVoltageDiv'):
+                            self.scope_display.setVoltageDiv(ch, actual_voltage_div)
+                            channels_updated.append(ch)
+                            print(f"🔧 VOLTAGE: Updated CH{ch} voltage division to {actual_voltage_div:.6f}V")
+                
+                if channels_updated:
+                    print(f"🔧 VOLTAGE: Applied universal voltage division {actual_voltage_div:.6f}V to enabled channels: {channels_updated}")
+                else:
+                    print("🔧 VOLTAGE: No enabled channels found - voltage division not applied")
+                
+                # Synchronize all individual channel voltage divisions with the new universal setting
+                # This ensures that when the universal dial changes, all individual dials
+                # use the new base voltage step for their fine adjustments
+                for ch in range(4):
+                    voltage_dial_name = f"CH{ch+1}_Voltage"
+                    if hasattr(self, voltage_dial_name):
+                        voltage_dial = getattr(self, voltage_dial_name)
+                        # Trigger update for this channel using the new universal base
+                        self.update_voltage_division(ch, voltage_dial)
+                
+                print(f"🔧 UNIVERSAL VOLTAGE: Synchronized all individual channel voltage divisions")
+            
             else:
                 # Fallback to old system if new system not available
                 voltage_div_base = self.voltagadivisondial.value() / 100.0 * 10.0
@@ -3962,8 +4190,6 @@ Duty:     50.0%
                     actual_voltage_div = voltage_div_base * 1000.0
                 
                 print(f"🔧 VOLTAGE: Using fallback system - {actual_voltage_div:.3f}V/div")
-            
-            # No need to find closest index with discrete system
             
             # Apply to all enabled channels and update scope display
             channels_updated = []

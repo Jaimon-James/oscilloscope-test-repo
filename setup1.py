@@ -66,7 +66,7 @@ base = "Win32GUI" if sys.platform == "win32" else None
 
 setup(
     name="KVO",
-    version="4.0",
+    version="4.2",
     description="Keltron Virtual Oscilloscope",
     author="KELTRON",
     options={"build_exe": build_exe_options},
