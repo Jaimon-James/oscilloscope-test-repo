@@ -2,12 +2,12 @@
     "channels": {
         "channel_0": {
             "source_type": "COMPort",
-            "com_port": "COM3",
+            "com_port": "COM5",
             "file_path": "",
             "sampling_rate": "9000",
             "bit_depth": "int16",
             "data_format": "2's Complement",
-            "endianness": "Big Endian",
+            "endianness": "Little Endian",
             "enabled": true,
             "color": "#FF0000"
         },
@@ -24,30 +24,30 @@
         },
         "channel_2": {
             "source_type": "COMPort",
-            "com_port": "COM3",
+            "com_port": "COM5",
             "file_path": "C:/Users/Administrator/Desktop/oscilloscope-jaimon/Oscilloscope/KVOA_v3.1(27-08-2025)/bin_files/square_wave.bin",
             "sampling_rate": "9000",
             "bit_depth": "int16",
             "data_format": "2's Complement",
-            "endianness": "Big Endian",
+            "endianness": "Little Endian",
             "enabled": true,
             "color": "#0000FF"
         },
         "channel_3": {
             "source_type": "COMPort",
-            "com_port": "COM3",
+            "com_port": "COM5",
             "file_path": "C:/Users/Administrator/Desktop/oscilloscope-jaimon/Oscilloscope/KVOA_v3.1(27-08-2025)/bin_files/square_wave.bin",
             "sampling_rate": "9000",
             "bit_depth": "int16",
             "data_format": "2's Complement",
-            "endianness": "Big Endian",
+            "endianness": "Little Endian",
             "enabled": true,
             "color": "#FFFF00"
         }
     },
     "backend_status": {
         "is_active": true,
-        "last_activation": 1763544772.6982825,
+        "last_activation": 1763631556.766784,
         "activation_source": "configuration_dialog"
     }
 }
