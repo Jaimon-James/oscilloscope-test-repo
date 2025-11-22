@@ -2,8 +2,8 @@ import numpy as np
 from scipy import signal
 
 # === Square wave parameters ===
-sampling_rate = 48000  # in Hz
-frequency = 1000       # Hz
+sampling_rate = 9000  # in Hz
+frequency = 100       # Hz
 duration = 1.0         # seconds
 amplitude = 32767      # max for int16
 

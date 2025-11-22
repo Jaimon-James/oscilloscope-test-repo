@@ -20,7 +20,6 @@ from PyQt5.QtGui import (QGuiApplication, QKeySequence, QIcon)
 
 
 # Import the AbletonKnob from ab_knob.py
-from ab_knob import AbletonKnob
 from PyQt5.QtWidgets import QDial
 
 # Add performance optimization imports
